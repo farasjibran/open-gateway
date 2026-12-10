@@ -1,0 +1,72 @@
+{% load console %}
+{% if missing %}
+  <section class="panel p-4" aria-labelledby="chart-missing-heading">
+    <div class="lane-rule mb-2">
+      <h2 id="chart-missing-heading" class="text-[13px] font-medium">Unknown chart</h2>
+    </div>
+    <p class="text-[12px] text-muted">That chart section does not exist.</p>
+  </section>
+{% else %}
+  <section
+    class="panel p-4"
+    id="chart-{{ section_key }}"
+    aria-labelledby="chart-{{ section_key }}-heading"
+  >
+    <div class="lane-rule mb-2">
+      <h2 id="chart-{{ section_key }}-heading" class="text-[13px] font-medium">{{ title }}</h2>
+      {% if bucketed %}<span class="num text-[11px] text-muted">per {{ bucketed }}</span>{% endif %}
+      {% if capped %}<span class="num text-[11px] text-muted">last 500 calls</span>{% endif %}
+    </div>
+
+    {% if notice %}
+      <p class="border border-line px-3 py-2 text-[12px] text-muted">{{ notice }}</p>
+    {% elif not table_rows %}
+      <p class="border border-line px-3 py-2 text-[12px] text-muted">
+        Nothing to plot for this period. The chart appears once calls are recorded.
+      </p>
+    {% else %}
+      {% for item in charts %}
+        {% if not item.chart.empty %}
+          <figure class="{% if not forloop.first %}mt-3 border-t border-line pt-3{% endif %}">
+            {% if charts|length > 1 %}
+              <figcaption class="text-[11px] uppercase tracking-[0.04em] text-muted">
+                {{ item.label }}
+              </figcaption>
+            {% endif %}
+            {{ item.chart.svg }}
+            {% if item.chart.series|length > 1 %}
+              <p class="chart-legend mt-1">
+                {% for series in item.chart.series %}
+                  <span><i style="background-color: {{ series.color }}"></i>{{ series.label }}</span>
+                {% endfor %}
+              </p>
+            {% endif %}
+          </figure>
+        {% endif %}
+      {% endfor %}
+
+      <details class="mt-3">
+        <summary class="text-[11px] text-muted">Numbers behind this chart</summary>
+        <div class="mt-2 max-h-[240px] overflow-auto contain-paint">
+          <table class="data-table">
+            <caption class="sr-only">{{ title }}, underlying values</caption>
+            <thead>
+              <tr>
+                {% for key, label in table_columns %}<th scope="col">{{ label }}</th>{% endfor %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in table_rows %}
+                <tr>
+                  {% for key, label in table_columns %}
+                    <td class="num">{{ row|value_for_key:key }}</td>
+                  {% endfor %}
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    {% endif %}
+  </section>
+{% endif %}

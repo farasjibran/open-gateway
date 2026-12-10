@@ -1,0 +1,118 @@
+{% extends "dashboard/base.html" %}
+{% load console %}
+
+{% block title %}{{ account.name }}{% endblock %}
+
+{% block content %}
+  <div class="lane-rule mb-4">
+    <h1 class="text-[17px] font-semibold tracking-tight">{{ account.name }}</h1>
+    <span class="num text-[12px] text-muted">{{ account.get_provider_display }}</span>
+    {% if not account.is_active %}<span class="badge badge-neutral">disabled</span>{% endif %}
+  </div>
+
+  <p class="mb-5 text-[12px] text-muted">
+    <a href="{% url 'console-accounts' %}?provider={{ account.provider }}" class="text-accent"
+      >Back to the {{ account.get_provider_display }} pool</a
+    >
+  </p>
+
+  <div class="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+    <div class="flex flex-col gap-6">
+      <section class="panel p-4" aria-labelledby="state-heading">
+        <h2 id="state-heading" class="text-[13px] font-medium">Live state</h2>
+        <div class="mt-3 grid gap-4 sm:grid-cols-2">
+          <div>
+            <p class="text-[11px] uppercase tracking-[0.04em] text-muted">Credential</p>
+            <p class="num mt-1 text-[12px]">{{ account.token_label }}</p>
+            <p class="num text-[11px] text-muted">fingerprint {{ account.token_fingerprint }}</p>
+            <p class="mt-1 text-[11px] text-muted">{{ account.get_auth_type_display }}</p>
+            <p class="num mt-1 text-[11px] text-muted">
+              upstream {{ account.base_url|default:"provider default" }}
+            </p>
+          </div>
+          <div>
+            <p class="text-[11px] uppercase tracking-[0.04em] text-muted">Load, last 30 days</p>
+            <p class="num mt-1 text-[12px]">
+              {{ row.calls|compact }} calls · {{ row.input_tokens|compact }} in
+              · {{ row.output_tokens|compact }} out
+            </p>
+            <p class="num text-[11px] text-muted">
+              {{ row.errors|compact }} failures · {{ row.error_rate|percent }} error rate
+            </p>
+            <p class="num mt-1 text-[11px] text-muted">
+              {% if row.last_used %}last used {{ row.last_used|date:"d M Y H:i" }}{% else %}never served a call{% endif %}
+            </p>
+          </div>
+        </div>
+
+        <div class="mt-4 border-t border-line pt-3">
+          {% include "dashboard/partials/account_status.html" with row=row %}
+        </div>
+
+        <div class="mt-4 flex flex-wrap gap-2">
+          <form method="post" action="{% url 'console-account-probe' account.id %}" class="m-0">
+            {% csrf_token %}
+            <button type="submit" class="btn">Probe now</button>
+          </form>
+          <form
+            method="post"
+            action="{% url 'console-account-clear-cooldown' account.id %}"
+            class="m-0"
+          >
+            {% csrf_token %}
+            <button type="submit" class="btn">
+              Reset cooldown
+            </button>
+          </form>
+        </div>
+        <p class="mt-2 text-[11px] text-muted">
+          A probe spends one minimal request to read the quota headers. Accounts with no unified
+          headers (plain API keys) will report no limit data.
+        </p>
+      </section>
+
+      <section aria-labelledby="danger-heading" class="panel border-fail/40 p-4">
+        <h2 id="danger-heading" class="text-[13px] font-medium text-fail">Remove from pool</h2>
+        <p class="mt-1 max-w-[60ch] text-[12px] text-muted">
+          Audit rows and quota snapshots stay: they reference the token fingerprint, not this row.
+        </p>
+        <details class="mt-3">
+          <summary class="text-[12px] text-fail">Delete {{ account.name }}</summary>
+          <form method="post" action="{% url 'console-account-delete' account.id %}" class="mt-3">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-danger">Delete permanently</button>
+          </form>
+        </details>
+      </section>
+    </div>
+
+    <section aria-labelledby="edit-heading">
+      <div class="lane-rule mb-3">
+        <h2 id="edit-heading" class="text-[13px] font-medium">Edit account</h2>
+      </div>
+      <form method="post" class="panel flex flex-col gap-3 p-4" autocomplete="off" novalidate>
+        {% csrf_token %}
+        {% if form.non_field_errors %}
+          <ul class="border border-line px-3 py-2 text-[12px] text-fail" role="list">
+            {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+          </ul>
+        {% endif %}
+        {% for field in form %}
+          <div>
+            {% if field.field.widget.input_type == "checkbox" %}
+              <label class="flex items-center gap-2 text-[13px]" for="{{ field.id_for_label }}">
+                {{ field }}<span>{{ field.label }}</span>
+              </label>
+            {% else %}
+              <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+            {% endif %}
+            {% if field.help_text %}<p class="field-help">{{ field.help_text }}</p>{% endif %}
+            {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+          </div>
+        {% endfor %}
+        <button type="submit" class="btn btn-primary">Save changes</button>
+      </form>
+    </section>
+  </div>
+{% endblock %}

@@ -1,0 +1,118 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{% block title %}Overview{% endblock %} · open-gateway</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+    />
+    <link rel="stylesheet" href="{% static 'css/app.css' %}" />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("og-theme");
+          var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (stored === "dark" || (!stored && prefersDark)) {
+            document.documentElement.setAttribute("data-theme", "dark");
+          }
+        } catch (error) {
+          /* private mode: stay on the light default */
+        }
+      })();
+    </script>
+    <script src="{% static 'js/htmx.min.js' %}" defer></script>
+    <script src="{% static 'js/console.js' %}" defer></script>
+  </head>
+  <body class="min-h-screen" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:border focus:border-accent focus:bg-panel focus:px-3 focus:py-2 focus:text-sm"
+      >Skip to content</a
+    >
+
+    {% if user.is_authenticated %}
+      <header class="border-b border-line bg-panel">
+        <div
+          class="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6"
+        >
+          <a href="/" class="flex items-baseline gap-2 no-underline">
+            <span class="text-[15px] font-semibold tracking-tight text-ink">open-gateway</span>
+            <span class="num text-[11px] text-muted">console</span>
+          </a>
+
+          <nav aria-label="Sections" class="-mx-1 flex min-w-0 flex-1 overflow-x-auto contain-paint">
+            <ul class="flex items-stretch gap-1">
+              {% for item in nav_items %}
+                <li>
+                  <a
+                    href="{{ item.href }}"
+                    class="flex min-h-[36px] items-center border-b-2 px-2 text-[13px] no-underline transition-colors {% if item.current %}border-accent font-medium text-ink{% else %}border-transparent text-muted hover:border-line hover:text-ink{% endif %}"
+                    {% if item.current %}aria-current="page"{% endif %}
+                    >{{ item.label }}</a
+                  >
+                </li>
+              {% endfor %}
+            </ul>
+          </nav>
+
+          <div class="flex items-center gap-3">
+            <span
+              id="pool-health"
+              class="flex items-center gap-1.5 text-[11px] text-muted"
+              data-health-url="{{ health_url }}"
+              role="status"
+              aria-live="polite"
+            >
+              <span class="dot bg-muted" data-health-dot aria-hidden="true"></span>
+              <span data-health-text class="num">checking</span>
+            </span>
+
+            <button
+              type="button"
+              class="btn px-2"
+              data-theme-toggle
+              aria-pressed="false"
+              aria-label="Switch to dark theme"
+            >
+              <span data-theme-label class="text-[11px]">Theme</span>
+            </button>
+
+            <form method="post" action="{% url 'logout' %}" class="m-0">
+              {% csrf_token %}
+              <button type="submit" class="btn px-2 text-[11px]">Sign out</button>
+            </form>
+          </div>
+        </div>
+      </header>
+    {% endif %}
+
+    <main id="main" class="mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-6">
+      {% if messages %}
+        <ul class="mb-5 flex flex-col gap-2" role="list">
+          {% for message in messages %}
+            <li
+              class="lane-rule border border-line bg-panel px-3 py-2 text-[13px] {% if message.tags == 'error' %}text-fail{% elif message.tags == 'warning' %}text-warn{% elif message.tags == 'success' %}text-ok{% else %}text-ink{% endif %}"
+            >
+              {{ message }}
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="mt-10 border-t border-line">
+      <div
+        class="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-[11px] text-muted sm:px-6"
+      >
+        <span class="num">open-gateway · audit stores metadata only, never prompt or response bodies</span>
+        <span class="num">{{ current_section|default:"console" }}</span>
+      </div>
+    </footer>
+  </body>
+</html>

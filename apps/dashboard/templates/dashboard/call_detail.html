@@ -1,0 +1,15 @@
+{% extends "dashboard/base.html" %}
+{% load console %}
+
+{% block title %}Call {{ call.id }}{% endblock %}
+
+{% block content %}
+  <div class="max-w-[760px]">
+    <p class="mb-3 text-[12px] text-muted">
+      <a href="{% url 'console-calls' %}" class="text-accent">Back to call history</a>
+    </p>
+    <section class="panel" aria-label="Call detail">
+      {% include "dashboard/partials/call_detail.html" %}
+    </section>
+  </div>
+{% endblock %}

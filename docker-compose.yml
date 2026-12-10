@@ -1,0 +1,152 @@
+# Open Gateway: proxy + console + scheduled work.
+#
+# Cost shape: this is a relay, so most of the time the workers wait on an upstream. Two
+# web workers, one shared Postgres and one Redis is enough for a lot of traffic; the
+# resource limits below are ceilings, not reservations, so an idle gateway costs the
+# memory of one idle Python process rather than a fixed allocation.
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    entrypoint: ["/app/docker/entrypoint.sh"]
+    environment:
+      DJANGO_DEBUG: "0"
+      DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:?set DJANGO_SECRET_KEY}"
+      DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}"
+      DJANGO_CSRF_TRUSTED_ORIGINS: "${DJANGO_CSRF_TRUSTED_ORIGINS:-}"
+      GATEWAY_ENCRYPTION_KEY: "${GATEWAY_ENCRYPTION_KEY:?set GATEWAY_ENCRYPTION_KEY}"
+      GATEWAY_ADMIN_API_TOKEN: "${GATEWAY_ADMIN_API_TOKEN:-}"
+      GATEWAY_PUBLIC_URL: "${GATEWAY_PUBLIC_URL:-}"
+      DATABASE_URL: "postgres://gateway:gateway@db:5432/gateway"
+      REDIS_URL: "redis://redis:6379/0"
+      # Two workers: each holds its own pool cache and its own Redis connection, so the
+      # count follows the cores, not the traffic.
+      WEB_CONCURRENCY: "${WEB_CONCURRENCY:-2}"
+      WEB_LIMIT_CONCURRENCY: "${WEB_LIMIT_CONCURRENCY:-512}"
+      WEB_LIMIT_MAX_REQUESTS: "${WEB_LIMIT_MAX_REQUESTS:-10000}"
+    ports:
+      - "${GATEWAY_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "${WEB_CPUS:-2.0}"
+          memory: "${WEB_MEMORY:-768M}"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  cron:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    entrypoint: ["/app/docker/cron.sh"]
+    environment:
+      DJANGO_DEBUG: "0"
+      DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:?set DJANGO_SECRET_KEY}"
+      GATEWAY_ENCRYPTION_KEY: "${GATEWAY_ENCRYPTION_KEY:?set GATEWAY_ENCRYPTION_KEY}"
+      DATABASE_URL: "postgres://gateway:gateway@db:5432/gateway"
+      REDIS_URL: "redis://redis:6379/0"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "${CRON_CPUS:-0.5}"
+          memory: "${CRON_MEMORY:-384M}"
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: gateway
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway
+      # The database is small and mostly append only (audit rows), so the planner is better
+      # off with a plan cache that fits in memory than with a big shared buffer on a tiny
+      # box.
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    command:
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - effective_cache_size=192MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - wal_compression=on
+      - -c
+      - max_wal_size=512MB
+      - -c
+      - min_wal_size=64MB
+      - -c
+      - checkpoint_timeout=10min
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - default_statistics_target=100
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "${DB_CPUS:-1.0}"
+          memory: "${DB_MEMORY:-512M}"
+
+  redis:
+    image: redis:7-alpine
+    # No persistence: Redis holds the key cache, the pool version counter and the
+    # cooldown state. Losing it costs one cache window, not data, and skipping the
+    # snapshot files keeps the memory footprint flat.
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-128mb}
+      - --maxmemory-policy
+      - allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "${REDIS_CPUS:-0.25}"
+          memory: "${REDIS_MEMORY:-192M}"
+
+volumes:
+  pgdata:

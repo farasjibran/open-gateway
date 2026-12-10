@@ -1,0 +1,143 @@
+{% extends "dashboard/base.html" %}
+{% load console %}
+
+{% block title %}Overview{% endblock %}
+
+{% block content %}
+  <div class="lane-rule mb-5">
+    <h1 class="text-[17px] font-semibold tracking-tight">Overview</h1>
+    <span class="num text-[12px] text-muted">last 24 hours · {{ period.label }}</span>
+  </div>
+
+  <section class="panel mb-6" aria-labelledby="figures-heading">
+    <h2 id="figures-heading" class="sr-only">Last 24 hours at a glance</h2>
+    <dl class="grid grid-cols-2 divide-line sm:grid-cols-4 sm:divide-x">
+      <div class="border-b border-line p-4 sm:border-b-0">
+        <dt class="text-[11px] uppercase tracking-[0.04em] text-muted">Calls</dt>
+        <dd class="num mt-1 text-[22px] leading-none">{{ totals.calls|compact }}</dd>
+        <p class="mt-1 text-[11px] text-muted">{{ totals.errors|compact }} failed</p>
+      </div>
+      <div class="border-b border-line p-4 sm:border-b-0">
+        <dt class="text-[11px] uppercase tracking-[0.04em] text-muted">Input tokens</dt>
+        <dd class="num mt-1 text-[22px] leading-none">{{ totals.input_tokens|compact }}</dd>
+        <p class="mt-1 text-[11px] text-muted">sum over {{ totals.clients }} client labels</p>
+      </div>
+      <div class="border-b border-line p-4 sm:border-b-0">
+        <dt class="text-[11px] uppercase tracking-[0.04em] text-muted">Output tokens</dt>
+        <dd class="num mt-1 text-[22px] leading-none">{{ totals.output_tokens|compact }}</dd>
+        <p class="mt-1 text-[11px] text-muted">from stream and JSON responses</p>
+      </div>
+      <div class="p-4">
+        <dt class="text-[11px] uppercase tracking-[0.04em] text-muted">Pool</dt>
+        <dd class="num mt-1 text-[22px] leading-none">{{ accounts_total }}</dd>
+        <p class="mt-1 text-[11px] text-muted">
+          active accounts · {{ keys_active }} client {{ keys_active|pluralize:"key,keys" }}
+        </p>
+      </div>
+    </dl>
+  </section>
+
+  {% if accounts_total %}
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <section aria-labelledby="pool-heading">
+        <div class="lane-rule mb-3">
+          <h2 id="pool-heading" class="text-[13px] font-medium">Pool state</h2>
+          <span class="text-[11px] text-muted">strategy: {{ strategy_label }}</span>
+        </div>
+
+        {% for provider, rows in pool.items %}
+          <div class="mb-5">
+            <p class="mb-2 text-[11px] uppercase tracking-[0.04em] text-muted">{{ provider }}</p>
+            {% if rows %}
+              <ul class="flex flex-col gap-3" role="list">
+                {% for row in rows %}
+                  <li class="panel p-3">
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                      <div class="min-w-0">
+                        <a
+                          href="{% url 'console-account-detail' row.id %}"
+                          class="text-[13px] font-medium text-ink no-underline hover:text-accent"
+                          >{{ row.name }}</a
+                        >
+                        <p class="num text-[11px] text-muted">{{ row.token_label }}</p>
+                        <p class="num mt-1 text-[11px] text-muted">
+                          {{ row.calls|compact }} call{{ row.calls|pluralize }} · {{ row.error_rate|percent }} error rate
+                          {% if row.last_used %}· last {{ row.last_used|date:"d M H:i" }}{% endif %}
+                        </p>
+                      </div>
+                      {% include "dashboard/partials/account_status.html" with row=row %}
+                    </div>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <p class="border border-line px-3 py-3 text-[13px] text-muted">
+                No active account in this pool yet.
+                <a href="{% url 'console-accounts' %}?provider={{ provider }}" class="text-accent"
+                  >Add one on the Accounts page</a
+                >.
+              </p>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </section>
+
+      <div class="flex flex-col gap-6">
+        <section aria-labelledby="strategy-heading" class="panel p-4">
+          <h2 id="strategy-heading" class="text-[13px] font-medium">Quota strategy</h2>
+          <p class="num mt-1 text-[13px]">{{ strategy_label }}</p>
+          <p class="mt-2 text-[11px] text-muted">
+            Routing order is recalculated per request, so a change here applies to both pools
+            immediately.
+          </p>
+          <a href="{% url 'console-routing' %}" class="btn mt-3">Open routing settings</a>
+        </section>
+
+        <section aria-labelledby="recent-heading">
+          <div class="lane-rule mb-3">
+            <h2 id="recent-heading" class="text-[13px] font-medium">Latest calls</h2>
+            <a href="{% url 'console-calls' %}" class="text-[11px] text-accent">full history</a>
+          </div>
+          {% if recent_calls %}
+            <ul class="flex flex-col" role="list">
+              {% for call in recent_calls %}
+                <li class="flex items-baseline justify-between gap-3 border-b border-line py-2">
+                  <span class="min-w-0">
+                    <a
+                      href="{% url 'console-call-detail' call.id %}"
+                      class="num text-[12px] text-ink no-underline hover:text-accent"
+                      >{{ call.model|dash }}</a
+                    >
+                    <span class="num block text-[11px] text-muted">{{ call.token_label|dash }}</span>
+                  </span>
+                  <span class="text-right">
+                    <span class="badge badge-{{ call.status_code|status_class }}">{{ call.status_code }}</span>
+                    <span class="num mt-0.5 block text-[11px] text-muted"
+                      >{{ call.duration_ms|duration_ms }}</span
+                    >
+                  </span>
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="border border-line px-3 py-3 text-[13px] text-muted">
+              No proxied call in the last 24 hours.
+            </p>
+          {% endif %}
+        </section>
+      </div>
+    </div>
+  {% else %}
+    <section class="panel p-6" aria-labelledby="empty-heading">
+      <h2 id="empty-heading" class="text-[15px] font-medium">No upstream account yet</h2>
+      <p class="mt-2 max-w-[60ch] text-[13px] text-muted">
+        The gateway has nothing to forward to. Add a Claude account or a ChatGPT account and the
+        proxy starts relaying immediately, no restart.
+      </p>
+      <div class="mt-4 flex flex-wrap gap-2">
+        <a href="{% url 'console-accounts' %}" class="btn btn-primary">Add an account</a>
+        <a href="{% url 'console-client-keys' %}" class="btn">Create a client key</a>
+      </div>
+    </section>
+  {% endif %}
+{% endblock %}

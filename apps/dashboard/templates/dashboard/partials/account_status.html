@@ -1,0 +1,87 @@
+{% load console %}
+{# Limit meter for one account row: quota windows, health, cooldown and action feedback. #}
+{% if row %}
+  {# The id lives here so an HTMX ``outerHTML`` swap of this fragment keeps its target. #}
+  <div id="status-{{ row.id }}" class="w-full min-w-[190px]">
+  {% if notice %}
+    <p
+      class="mb-1 text-[11px] {% if notice.tone == 'ok' %}text-ok{% elif notice.tone == 'fail' %}text-fail{% else %}text-muted{% endif %}"
+      role="status"
+    >
+      {{ notice.text }}
+    </p>
+  {% endif %}
+  {% if row.cooling %}
+    <p class="mb-1 flex items-center gap-1.5 text-[11px] text-fail">
+      <span class="dot bg-fail" aria-hidden="true"></span>
+      <span>cooling <span class="num">{{ row.cooldown_remaining_s }}s</span> left</span>
+    </p>
+  {% endif %}
+
+  <p class="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+    <span
+      class="badge badge-{{ row.health_status|health_class }}"
+      {% if row.health_detail %}title="{{ row.health_detail }}"{% endif %}
+      >{{ row.health_status }}</span
+    >
+    {% if row.health_checked_at %}
+      <span class="num text-muted">{{ row.health_checked_at|ago }}</span>
+    {% endif %}
+    {% if row.health_latency_ms %}
+      <span class="num text-muted">{{ row.health_latency_ms }} ms</span>
+    {% endif %}
+  </p>
+
+  {% if row.windows %}
+    <ul class="flex flex-col gap-1.5" role="list">
+      {% for window in row.windows %}
+        <li>
+          <div class="flex items-baseline justify-between gap-2 text-[11px]">
+            <span class="text-muted" title="{{ window.label }} window">
+              {{ window.label }}
+              {% if window.stale %}<span class="text-muted">(reset)</span>{% endif %}
+            </span>
+            <span class="num {% if window.usage_pct >= 90 %}text-fail{% else %}text-muted{% endif %}"
+              >{{ window.usage_pct|percent }}</span
+            >
+          </div>
+          <div
+            class="meter {{ window|window_tone }}"
+            role="meter"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="{{ window.usage_pct }}"
+            aria-label="{{ window.label }} window used {{ window.usage_pct|percent }}"
+          >
+            <span style="width: {{ window.usage_pct }}%"></span>
+          </div>
+          <p class="num mt-0.5 text-[10px] text-muted">
+            {% if window.reset %}
+              resets {{ window.reset|date:"d M H:i" }}
+            {% else %}
+              no reset hint
+            {% endif %}
+            {% if window.status %}· {{ window.status }}{% endif %}
+          </p>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="text-[11px] text-muted">
+      no unified rate-limit data captured for this account
+    </p>
+  {% endif %}
+
+  <p class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+    {% if row.limit_status %}
+      <span class="badge badge-{{ row.limit_status|status_class }}">{{ row.limit_status }}</span>
+    {% endif %}
+    {% if row.limit_stale %}
+      <span class="badge badge-neutral" title="Redis has no live snapshot; figures come from the newest stored snapshot.">stale</span>
+    {% endif %}
+    {% if row.switched_at %}
+      <span class="text-muted">switched last {{ row.switched_at|date:"d M H:i" }}</span>
+    {% endif %}
+  </p>
+  </div>
+{% endif %}

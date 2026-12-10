@@ -1,0 +1,104 @@
+{% load console %}
+{% if page.rows %}
+  <div class="overflow-x-auto contain-paint">
+    <table class="data-table">
+      <caption class="sr-only">
+        Proxied calls, {{ page.start_index }} to {{ page.end_index }} of {{ page.total }}
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Time</th>
+          <th scope="col">Client</th>
+          <th scope="col">Model</th>
+          <th scope="col">Effort</th>
+          <th scope="col">Account</th>
+          <th scope="col">Stream</th>
+          <th scope="col" class="text-right">In</th>
+          <th scope="col" class="text-right">Out</th>
+          <th scope="col">Status</th>
+          <th scope="col" class="text-right">Duration</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for call in page.rows %}
+          <tr>
+            <td class="num whitespace-nowrap">{{ call.created_at|date:"d M H:i:s" }}</td>
+            <td class="text-muted">{{ call.client_label|dash }}</td>
+            <td class="num">{{ call.model|dash }}</td>
+            <td class="num text-muted">{{ call.effort|dash }}</td>
+            <td>
+              <a
+                href="{% url 'console-call-detail' call.id %}"
+                class="num text-ink no-underline hover:text-accent"
+                hx-get="{% url 'console-call-detail' call.id %}"
+                hx-target="#dialog-body"
+                hx-swap="innerHTML"
+                >{{ call.token_label|dash }}</a
+              >
+            </td>
+            <td class="num text-muted">{% if call.stream %}sse{% else %}json{% endif %}</td>
+            <td class="num text-right">{{ call.input_tokens|compact }}</td>
+            <td class="num text-right">{{ call.output_tokens|compact }}</td>
+            <td>
+              <span class="badge badge-{{ call.status_code|status_class }}">{{ call.status_code }}</span>
+              {% if call.error %}<span class="block text-[11px] text-muted">{{ call.error }}</span>{% endif %}
+            </td>
+            <td class="num text-right">{{ call.duration_ms|duration_ms }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+    <p class="num text-[11px] text-muted">
+      rows {{ page.start_index }}-{{ page.end_index }} of {{ page.total }} · page {{ page.page }} of {{ page.pages }}
+    </p>
+    {% if page.pages > 1 %}
+      <nav aria-label="Pagination" class="flex items-center gap-1">
+        {% if page.has_previous %}
+          <a
+            class="btn"
+            href="{% querystring page=page.page|add:-1 %}"
+            hx-get="{% querystring page=page.page|add:-1 %}"
+            hx-target="#calls-table"
+            hx-swap="innerHTML"
+            hx-push-url="true"
+            >Newer</a
+          >
+        {% endif %}
+        {% for number in page.page_range %}
+          <a
+            class="btn {% if number == page.page %}border-accent text-accent{% endif %}"
+            href="{% querystring page=number %}"
+            hx-get="{% querystring page=number %}"
+            hx-target="#calls-table"
+            hx-swap="innerHTML"
+            hx-push-url="true"
+            {% if number == page.page %}aria-current="page"{% endif %}
+            >{{ number }}</a
+          >
+        {% endfor %}
+        {% if page.has_next %}
+          <a
+            class="btn"
+            href="{% querystring page=page.page|add:1 %}"
+            hx-get="{% querystring page=page.page|add:1 %}"
+            hx-target="#calls-table"
+            hx-swap="innerHTML"
+            hx-push-url="true"
+            >Older</a
+          >
+        {% endif %}
+      </nav>
+    {% endif %}
+  </div>
+{% else %}
+  <div class="panel p-5">
+    <h2 class="text-[13px] font-medium">No call matches these filters</h2>
+    <p class="mt-1 max-w-[58ch] text-[13px] text-muted">
+      Widen the period or clear the filters. Rows appear here as soon as the first request is
+      relayed.
+    </p>
+  </div>
+{% endif %}

@@ -1,0 +1,124 @@
+{% extends "dashboard/base.html" %}
+{% load console %}
+
+{% block title %}Call history{% endblock %}
+
+{% block content %}
+  <div class="lane-rule mb-4">
+    <h1 class="text-[17px] font-semibold tracking-tight">Call history</h1>
+    <span class="text-[12px] text-muted">metadata per proxied call, no prompts or responses</span>
+  </div>
+
+  <form
+    method="get"
+    action="{% url 'console-calls' %}"
+    class="panel mb-5 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4"
+    hx-get="{% url 'console-calls' %}"
+    hx-target="#calls-table"
+    hx-swap="innerHTML"
+    hx-push-url="true"
+    hx-trigger="change delay:150ms, submit"
+    hx-indicator="#calls-loading"
+  >
+    <div>
+      <label class="field-label" for="filter-days">Period</label>
+      <select class="field-input" id="filter-days" name="days">
+        {% for option in period_options %}
+          <option value="{{ option }}" {% if period.days == option %}selected{% endif %}>
+            last {{ option }} {{ option|pluralize:"day,days" }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div>
+      <label class="field-label" for="filter-date-end">End date</label>
+      <input
+        class="field-input"
+        type="date"
+        id="filter-date-end"
+        name="date_end"
+        value="{{ period.date_end|date:'Y-m-d' }}"
+      />
+    </div>
+
+    <div>
+      <label class="field-label" for="filter-provider">Provider</label>
+      <select class="field-input" id="filter-provider" name="provider">
+        <option value="">all providers</option>
+        {% for value, label in provider_choices %}
+          <option value="{{ value }}" {% if filters.provider == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div>
+      <label class="field-label" for="filter-status">Status</label>
+      <select class="field-input" id="filter-status" name="status">
+        <option value="">any status</option>
+        <option value="ok" {% if filters.status == "ok" %}selected{% endif %}>2xx only</option>
+        <option value="error" {% if filters.status == "error" %}selected{% endif %}>failures only</option>
+      </select>
+    </div>
+
+    <div>
+      <label class="field-label" for="filter-model">Model</label>
+      <select class="field-input" id="filter-model" name="model">
+        <option value="">any model</option>
+        {% for model in model_options %}
+          <option value="{{ model }}" {% if filters.model == model %}selected{% endif %}>{{ model }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div>
+      <label class="field-label" for="filter-effort">Effort</label>
+      <select class="field-input" id="filter-effort" name="effort">
+        <option value="">any effort</option>
+        <option value="default" {% if filters.effort == "default" %}selected{% endif %}>client default</option>
+        {% for effort in effort_options %}
+          <option value="{{ effort }}" {% if filters.effort == effort %}selected{% endif %}>{{ effort }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div>
+      <label class="field-label" for="filter-token">Account</label>
+      <select class="field-input" id="filter-token" name="token">
+        <option value="">any account</option>
+        {% for option in token_options %}
+          <option value="{{ option.fingerprint }}" {% if filters.token == option.fingerprint %}selected{% endif %}>
+            {{ option.label }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div>
+      <label class="field-label" for="filter-q">Text in error</label>
+      <div class="flex gap-2">
+        <input
+          class="field-input"
+          type="search"
+          id="filter-q"
+          name="q"
+          value="{{ filters.query|default:'' }}"
+          placeholder="HTTP 429"
+        />
+        <button type="submit" class="btn">Apply</button>
+      </div>
+    </div>
+  </form>
+
+  <p id="calls-loading" class="htmx-indicator num mb-2 text-[11px] text-muted" role="status">
+    loading rows…
+  </p>
+
+  <div id="calls-table">
+    {% include "dashboard/partials/calls_table.html" %}
+  </div>
+
+  <dialog id="call-dialog" aria-labelledby="call-dialog-title">
+    <div id="dialog-body"></div>
+  </dialog>
+{% endblock %}

@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Local state
+db.sqlite3
+db.sqlite3-journal
+staticfiles/
+.env
+*.sqlite3
+
+# Node / Tailwind
+node_modules/
+
+# OS
+.DS_Store
+
+# Tooling scratch
+.antislop-pixel/

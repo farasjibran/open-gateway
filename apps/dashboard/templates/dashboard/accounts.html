@@ -1,0 +1,221 @@
+{% extends "dashboard/base.html" %}
+{% load console %}
+
+{% block title %}Accounts{% endblock %}
+
+{% block content %}
+  <div class="lane-rule mb-4">
+    <h1 class="text-[17px] font-semibold tracking-tight">Accounts</h1>
+    <span class="text-[12px] text-muted">upstream credential pool, per provider</span>
+  </div>
+
+  <nav aria-label="Provider" class="mb-5 flex gap-1 border-b border-line">
+    {% for value, label in provider_choices %}
+      <a
+        href="{% url 'console-accounts' %}?provider={{ value }}"
+        class="border-b-2 px-3 py-2 text-[13px] no-underline {% if value == provider %}border-accent font-medium text-ink{% else %}border-transparent text-muted hover:text-ink{% endif %}"
+        {% if value == provider %}aria-current="page"{% endif %}
+        >{{ label }}</a
+      >
+    {% endfor %}
+  </nav>
+
+  <div class="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+    <section aria-labelledby="pool-heading">
+      <div class="lane-rule mb-3">
+        <h2 id="pool-heading" class="text-[13px] font-medium">{{ provider_label }} pool</h2>
+        <span class="num text-[11px] text-muted">
+          {{ account_rows|length }} active · {{ health_counts.healthy }} verified healthy
+          {% if health_counts.misconfigured %}· {{ health_counts.misconfigured }} probe model ditolak{% endif %}
+        </span>
+        {% if account_rows %}
+          <form method="post" action="{% url 'console-accounts-health' %}">
+            {% csrf_token %}
+            <input type="hidden" name="provider" value="{{ provider }}" />
+            <button type="submit" class="btn">Check health</button>
+          </form>
+        {% endif %}
+      </div>
+
+      {% if account_rows %}
+        <ul class="flex flex-col gap-3" role="list">
+          {% for row in account_rows %}
+            <li class="panel p-3" id="account-{{ row.id }}">
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <a
+                    href="{% url 'console-account-detail' row.id %}"
+                    class="text-[13px] font-medium text-ink no-underline hover:text-accent"
+                    >{{ row.name }}</a
+                  >                  <p class="num text-[11px] text-muted">
+                    {{ row.token_label }} · fp {{ row.token_fingerprint }}
+                  </p>
+                  <p class="num mt-1 text-[11px] text-muted">
+                    priority {{ row.priority }} · weight {{ row.weight }} · {{ row.calls|compact }} call{{ row.calls|pluralize }}
+                    · {{ row.error_rate|percent }} errors
+                  </p>
+                  {% if row.notes %}<p class="mt-1 text-[11px] text-muted">{{ row.notes }}</p>{% endif %}
+                </div>
+
+                {% include "dashboard/partials/account_status.html" with row=row %}
+              </div>
+
+              <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-2">
+                <button
+                  type="button"
+                  class="btn"
+                  hx-post="{% url 'console-account-health' row.id %}"
+                  hx-target="#status-{{ row.id }}"
+                  hx-swap="outerHTML"
+                  hx-disabled-elt="this"
+                >
+                  Check health
+                </button>
+                <button
+                  type="button"
+                  class="btn"
+                  hx-post="{% url 'console-account-probe' row.id %}"
+                  hx-target="#status-{{ row.id }}"
+                  hx-swap="outerHTML"
+                  hx-disabled-elt="this"
+                >
+                  Probe quota
+                </button>
+                <button
+                  type="button"
+                  class="btn"
+                  hx-post="{% url 'console-account-clear-cooldown' row.id %}"
+                  hx-target="#status-{{ row.id }}"
+                  hx-swap="outerHTML"
+                  hx-disabled-elt="this"
+                >
+                  Reset cooldown
+                </button>
+                <a href="{% url 'console-account-detail' row.id %}" class="btn">Edit</a>
+                <span class="htmx-indicator num text-[11px] text-muted">working…</span>
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <div class="panel p-5">
+          <h3 class="text-[13px] font-medium">This pool is empty</h3>
+          <p class="mt-1 max-w-[58ch] text-[13px] text-muted">
+            Requests for this provider will be answered with
+            <span class="num">503</span> until at least one active account exists. Add an account
+            with the form on the right.
+          </p>
+        </div>
+      {% endif %}
+
+      {% if inactive_accounts %}
+        <section class="mt-6" aria-labelledby="inactive-heading">
+          <div class="lane-rule mb-2">
+            <h2 id="inactive-heading" class="text-[13px] font-medium">Disabled</h2>
+            <span class="num text-[11px] text-muted">{{ inactive_accounts|length }}</span>
+          </div>
+          <ul class="flex flex-col" role="list">
+            {% for account in inactive_accounts %}
+              <li class="flex items-center justify-between gap-3 border-b border-line py-2">
+                <span class="min-w-0">
+                  <span class="text-[13px]">{{ account.name }}</span>
+                  <span class="num block text-[11px] text-muted">{{ account.token_label }}</span>
+                </span>
+                <a href="{% url 'console-account-detail' account.id %}" class="btn">Edit</a>
+              </li>
+            {% endfor %}
+          </ul>
+        </section>
+      {% endif %}
+    </section>
+
+    <section aria-labelledby="add-heading">
+      <div class="lane-rule mb-3">
+        <h2 id="add-heading" class="text-[13px] font-medium">Add account</h2>
+      </div>
+
+      <details class="panel mb-3 p-3">
+        <summary class="cursor-pointer text-[12px] font-medium">How to get a token</summary>
+        {% if provider == "anthropic" %}
+          <dl class="mt-2 flex flex-col gap-2 text-[11px] text-muted">
+            <div>
+              <dt class="font-medium text-ink">Claude subscription, best for headless</dt>
+              <dd>
+                On a machine where Claude Code is already signed in with the Pro or Max account,
+                run <code class="num">claude setup-token</code>. Approve it in the browser that
+                opens. Copy the <code class="num">sk-ant-oat01-...</code> value it prints; it stays
+                valid for about a year. Paste it above and name the account after the subscription
+                email.
+              </dd>
+            </div>
+            <div>
+              <dt class="font-medium text-ink">Anthropic API key</dt>
+              <dd>
+                <span class="num">console.anthropic.com</span> then API keys, create one, copy
+                <code class="num">sk-ant-api03-...</code>. Billed per token and it sends no unified
+                quota headers, so the meter for this account stays empty.
+              </dd>
+            </div>
+          </dl>
+        {% else %}
+          <dl class="mt-2 flex flex-col gap-2 text-[11px] text-muted">
+            <div>
+              <dt class="font-medium text-ink">ChatGPT subscription (Codex)</dt>
+              <dd>
+                Run <code class="num">codex login</code> on a machine with the subscription, then
+                read <code class="num">access_token</code> from
+                <code class="num">~/.codex/auth.json</code>. A subscription token only speaks the
+                Responses API; the gateway translates <span class="num">/chat/completions</span> for
+                you.
+              </dd>
+            </div>
+            <div>
+              <dt class="font-medium text-ink">OpenAI API key</dt>
+              <dd>
+                <span class="num">platform.openai.com</span> then API keys, create a secret key,
+                copy <code class="num">sk-proj-...</code>. Serves both
+                <span class="num">/chat/completions</span> and <span class="num">/responses</span>.
+              </dd>
+            </div>
+          </dl>
+        {% endif %}
+        <p class="mt-2 border-t border-line pt-2 text-[11px] text-muted">
+          The credential type is detected from the prefix, so leave it on detect unless the token
+          is ambiguous. Adding a token for the other pool is refused: switch the tab first.
+        </p>
+      </details>
+
+      <form method="post" class="panel flex flex-col gap-3 p-4" autocomplete="off" novalidate>
+        {% csrf_token %}
+        <input type="hidden" name="provider" value="{{ provider }}" />
+        {% if form.non_field_errors %}
+          <ul class="border border-line px-3 py-2 text-[12px] text-fail" role="list">
+            {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+          </ul>
+        {% endif %}
+
+        {% for field in form %}
+          <div>
+            {% if field.field.widget.input_type == "checkbox" %}
+              <label class="flex items-center gap-2 text-[13px]" for="{{ field.id_for_label }}">
+                {{ field }}
+                <span>{{ field.label }}</span>
+              </label>
+            {% else %}
+              <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+            {% endif %}
+            {% if field.help_text %}<p class="field-help">{{ field.help_text }}</p>{% endif %}
+            {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+          </div>
+        {% endfor %}
+
+        <button type="submit" class="btn btn-primary">Add to pool</button>
+        <p class="text-[11px] text-muted">
+          The token is encrypted at rest and never shown again. Only a 12-4 character label and a
+          16 character fingerprint stay visible.
+        </p>
+      </form>
+    </section>
+  </div>
+{% endblock %}

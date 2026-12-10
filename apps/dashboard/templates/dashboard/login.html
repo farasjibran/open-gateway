@@ -1,0 +1,68 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in · open-gateway</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+    />
+    <link rel="stylesheet" href="{% static 'css/app.css' %}" />
+  </head>
+  <body class="min-h-screen">
+    <main class="mx-auto flex min-h-screen w-full max-w-[420px] flex-col justify-center px-4 py-10">
+      <div class="lane-rule mb-5">
+        <h1 class="text-[15px] font-semibold tracking-tight text-ink">open-gateway</h1>
+        <span class="num text-[11px] text-muted">operator console</span>
+      </div>
+
+      <form method="post" class="panel flex flex-col gap-4 p-5" novalidate>
+        {% csrf_token %}
+        <p class="text-[13px] text-muted">
+          Credentials for the pool and the audit trail live behind this sign-in.
+        </p>
+
+        {% if form.non_field_errors %}
+          <ul class="border border-line px-3 py-2 text-[13px] text-fail" role="list">
+            {% for error in form.non_field_errors %}
+              <li>{{ error }}</li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+
+        <div>
+          <label class="field-label" for="{{ form.username.id_for_label }}">Username</label>
+          <input
+            class="field-input"
+            type="text"
+            name="{{ form.username.html_name }}"
+            id="{{ form.username.id_for_label }}"
+            autocomplete="username"
+            autofocus
+            required
+          />
+        </div>
+
+        <div>
+          <label class="field-label" for="{{ form.password.id_for_label }}">Password</label>
+          <input
+            class="field-input"
+            type="password"
+            name="{{ form.password.html_name }}"
+            id="{{ form.password.id_for_label }}"
+            autocomplete="current-password"
+            required
+          />
+        </div>
+
+        <button type="submit" class="btn btn-primary w-full">Sign in</button>
+        <p class="text-[11px] text-muted">
+          Accounts are created on the server with <code>manage.py createsuperuser</code>.
+        </p>
+      </form>
+    </main>
+  </body>
+</html>

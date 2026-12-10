@@ -1,0 +1,20 @@
+# Build context: only what the image actually needs. The venv, the node modules, the
+# local database and the caches are all rebuildable or machine local, and shipping them
+# into the build context only makes the upload slower.
+.git
+.gitignore
+.venv
+node_modules
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+.antislop-pixel
+db.sqlite3
+db.sqlite3-journal
+.env
+*.md
+!README.md
+staticfiles
+docs
+# The README screenshots are for GitHub, not for the image.

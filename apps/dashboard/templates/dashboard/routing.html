@@ -1,0 +1,127 @@
+{% extends "dashboard/base.html" %}
+{% load console %}
+
+{% block title %}Routing{% endblock %}
+
+{% block content %}
+  <div class="lane-rule mb-4">
+    <h1 class="text-[17px] font-semibold tracking-tight">Routing</h1>
+    <span class="text-[12px] text-muted">active: {{ strategy_label }}</span>
+  </div>
+
+  <div class="grid grid-cols-1 gap-6 xl:grid-cols-[360px_minmax(0,1fr)]">
+    <section aria-labelledby="strategy-heading">
+      <div class="lane-rule mb-3">
+        <h2 id="strategy-heading" class="text-[13px] font-medium">Quota strategy</h2>
+      </div>
+      <form method="post" class="panel flex flex-col gap-3 p-4">
+        {% csrf_token %}
+        <label class="field-label" for="{{ form.strategy.id_for_label }}">{{ form.strategy.label }}</label>
+        {{ form.strategy }}
+        <p class="field-help">{{ form.strategy.help_text }}</p>
+        {% for error in form.strategy.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+        <button type="submit" class="btn btn-primary">Apply strategy</button>
+      </form>
+
+      <dl class="mt-4 flex flex-col gap-3 text-[12px]">
+        <div>
+          <dt class="font-medium">Priority failover</dt>
+          <dd class="text-muted">
+            One account serves everything until it hits a limit, then the next takes over. Best
+            prompt cache hit rate.
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium">Round robin</dt>
+          <dd class="text-muted">
+            Rotates the starting account per request using an atomic counter.
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium">Weighted round robin</dt>
+          <dd class="text-muted">
+            Same rotation, but an account with weight 4 occupies four slots out of every cycle. Slots
+            are interleaved, so the light account is not parked at the end of the cycle.
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium">Sticky session</dt>
+          <dd class="text-muted">
+            Pins a conversation to the account that served its first turn, so the upstream prompt
+            cache keeps hitting. The key is the system prompt plus the first user message, or the
+            <span class="num">x-gateway-session</span> header when the client sends one. The pin
+            expires after <span class="num">{{ sticky_ttl_s }}</span> seconds and is re-bound on
+            failover.
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium">Least utilization</dt>
+          <dd class="text-muted">
+            Orders by the most binding quota window, highest pressure last. Needs recent limit data,
+            so it pairs with the periodic probe.
+          </dd>
+        </div>
+      </dl>
+    </section>
+
+    <section aria-labelledby="order-heading">
+      <div class="lane-rule mb-3">
+        <h2 id="order-heading" class="text-[13px] font-medium">Effective order</h2>
+        <span class="text-[11px] text-muted">next request tries in this order</span>
+      </div>
+
+      <nav aria-label="Provider" class="mb-3 flex gap-1">
+        {% for value, label in provider_choices %}
+          <a
+            href="{% url 'console-routing' %}?provider={{ value }}"
+            class="border px-2 py-1 text-[12px] no-underline {% if value == provider %}border-accent text-accent{% else %}border-line text-muted hover:text-ink{% endif %}"
+            {% if value == provider %}aria-current="true"{% endif %}
+            >{{ label }}</a
+          >
+        {% endfor %}
+      </nav>
+
+      {% if order %}
+        <div class="overflow-x-auto contain-paint">
+          <table class="data-table">
+            <caption class="sr-only">
+              Candidate order for the {{ provider }} pool under {{ strategy_label }}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Account</th>
+                <th scope="col">Health</th>
+                <th scope="col">Binding utilization</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for item in order %}
+                <tr>
+                  <td class="num text-muted">{{ item.index|add:1 }}</td>
+                  <td>{{ item.account.name }}</td>
+                  <td>
+                    <span class="badge badge-{{ item.account.health_status|health_class }}"
+                      >{{ item.account.health_status }}</span
+                    >
+                    {% if item.cooling %}<span class="badge badge-fail">cooling</span>{% endif %}
+                  </td>
+                  <td class="num">{{ item.utilization|percent }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="mt-3 max-w-[70ch] text-[11px] text-muted">
+          Cooling accounts are not dropped, they are sorted to the end by the time their cooldown
+          expires. If every account is cooling, the request still starts with the one that recovers
+          soonest.
+        </p>
+      {% else %}
+        <p class="border border-line px-3 py-3 text-[13px] text-muted">
+          No active account in this pool, so there is no order to compute.
+        </p>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

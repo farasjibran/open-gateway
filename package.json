@@ -1,0 +1,14 @@
+{
+  "name": "open-gateway-ui",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Tailwind build for the Open Gateway operator console",
+  "scripts": {
+    "build:css": "tailwindcss -i ./static/src/app.css -o ./static/css/app.css --minify",
+    "watch:css": "tailwindcss -i ./static/src/app.css -o ./static/css/app.css --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.1.0",
+    "tailwindcss": "^4.1.0"
+  }
+}

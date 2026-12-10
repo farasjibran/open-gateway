@@ -1,0 +1,263 @@
+{% extends "dashboard/base.html" %}
+{% load console %}
+
+{% block title %}Analysis{% endblock %}
+
+{% block content %}
+  <div class="lane-rule mb-4">
+    <h1 class="text-[17px] font-semibold tracking-tight">Analysis</h1>
+    <span class="num text-[12px] text-muted">{{ period.label }}</span>
+  </div>
+
+  <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
+    <form method="get" action="{% url 'console-analysis' %}" class="flex flex-wrap items-end gap-3">
+      <div>
+        <label class="field-label" for="analysis-days">Period</label>
+        <select class="field-input" id="analysis-days" name="days">
+          {% for option in period_options %}
+            <option value="{{ option }}" {% if period.days == option %}selected{% endif %}>
+              last {{ option }} {{ option|pluralize:"day,days" }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="field-label" for="analysis-end">End date</label>
+        <input
+          class="field-input"
+          type="date"
+          id="analysis-end"
+          name="date_end"
+          value="{{ period.date_end|date:'Y-m-d' }}"
+        />
+      </div>
+      <div>
+        <label class="field-label" for="analysis-provider">Provider</label>
+        <select class="field-input" id="analysis-provider" name="provider">
+          <option value="">all providers</option>
+          {% for value, label in provider_choices %}
+            <option value="{{ value }}" {% if filters.provider == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn">Apply</button>
+    </form>
+
+    <form method="post" action="{% url 'console-analysis-probe-limits' %}" class="m-0">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-primary">Check limits now</button>
+    </form>
+  </div>
+
+  <section class="panel mb-6" aria-labelledby="analysis-figures">
+    <h2 id="analysis-figures" class="sr-only">Period totals</h2>
+    <dl class="grid grid-cols-2 divide-line sm:grid-cols-5 sm:divide-x">
+      <div class="border-b border-line p-4 sm:border-b-0">
+        <dt class="text-[11px] uppercase tracking-[0.04em] text-muted">Calls</dt>
+        <dd class="num mt-1 text-[22px] leading-none">{{ totals.calls|compact }}</dd>
+      </div>
+      <div class="border-b border-line p-4 sm:border-b-0">
+        <dt class="text-[11px] uppercase tracking-[0.04em] text-muted">Clients</dt>
+        <dd class="num mt-1 text-[22px] leading-none">{{ totals.clients|compact }}</dd>
+      </div>
+      <div class="border-b border-line p-4 sm:border-b-0">
+        <dt class="text-[11px] uppercase tracking-[0.04em] text-muted">Input tokens</dt>
+        <dd class="num mt-1 text-[22px] leading-none">{{ totals.input_tokens|compact }}</dd>
+      </div>
+      <div class="border-b border-line p-4 sm:border-b-0">
+        <dt class="text-[11px] uppercase tracking-[0.04em] text-muted">Output tokens</dt>
+        <dd class="num mt-1 text-[22px] leading-none">{{ totals.output_tokens|compact }}</dd>
+      </div>
+      <div class="p-4">
+        <dt class="text-[11px] uppercase tracking-[0.04em] text-muted">Active accounts</dt>
+        <dd class="num mt-1 text-[22px] leading-none">{{ accounts_active }}</dd>
+      </div>
+    </dl>
+  </section>
+
+  <section class="mb-6" aria-labelledby="accounts-heading">
+    <div class="lane-rule mb-3">
+      <h2 id="accounts-heading" class="text-[13px] font-medium">Per account</h2>
+      <span class="text-[11px] text-muted">
+        includes active accounts with zero calls · quota read live from Redis
+      </span>
+    </div>
+    {% if account_rows %}
+      <div class="overflow-x-auto contain-paint">
+        <table class="data-table">
+          <caption class="sr-only">Load and quota state per pool account</caption>
+          <thead>
+            <tr>
+              <th scope="col">Account</th>
+              <th scope="col" class="text-right">Calls</th>
+              <th scope="col" class="text-right">In</th>
+              <th scope="col" class="text-right">Out</th>
+              <th scope="col" class="text-right">Errors</th>
+              <th scope="col">Limit</th>
+              <th scope="col">Quota windows</th>
+              <th scope="col">Last used</th>
+              <th scope="col">Switched</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in account_rows %}
+              <tr>
+                <td>
+                  <a
+                    href="{% url 'console-account-detail' row.id %}"
+                    class="text-ink no-underline hover:text-accent"
+                    >{{ row.name }}</a
+                  >
+                  <span class="num block text-[11px] text-muted">{{ row.token_label }}</span>
+                </td>
+                <td class="num text-right">{{ row.calls|compact }}</td>
+                <td class="num text-right">{{ row.input_tokens|compact }}</td>
+                <td class="num text-right">{{ row.output_tokens|compact }}</td>
+                <td class="num text-right">
+                  {{ row.errors|compact }}
+                  <span class="block text-[11px] text-muted">{{ row.error_rate|percent }}</span>
+                </td>
+                <td>
+                  {% if row.limit_status %}
+                    <span class="badge badge-{{ row.limit_status|status_class }}">{{ row.limit_status }}</span>
+                  {% else %}
+                    <span class="text-muted">-</span>
+                  {% endif %}
+                  {% if row.cooling %}
+                    <span class="badge badge-fail mt-1 block">cooling</span>
+                  {% endif %}
+                </td>
+                <td class="min-w-[180px]">
+                  {% include "dashboard/partials/account_status.html" with row=row %}
+                </td>
+                <td class="num text-[11px] text-muted">
+                  {% if row.last_used %}{{ row.last_used|date:"d M H:i" }}{% else %}never{% endif %}
+                </td>
+                <td class="num text-[11px] text-muted">
+                  {% if row.switched_at %}{{ row.switched_at|date:"d M H:i" }}{% else %}-{% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="border border-line px-3 py-3 text-[13px] text-muted">
+        No active account, so there is nothing to aggregate.
+      </p>
+    {% endif %}
+  </section>
+
+  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    {% for key, label in chart_sections %}
+      <section
+        class="panel p-4"
+        id="chart-{{ key }}"
+        hx-get="{% querystring section=key %}"
+        hx-trigger="load"
+        hx-swap="outerHTML"
+        aria-labelledby="chart-{{ key }}-heading"
+      >
+        <div class="lane-rule mb-2">
+          <h2 id="chart-{{ key }}-heading" class="text-[13px] font-medium">{{ label }}</h2>
+        </div>
+        <p class="num text-[11px] text-muted" role="status">loading chart…</p>
+      </section>
+    {% endfor %}
+  </div>
+
+  <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <section aria-labelledby="model-heading">
+      <div class="lane-rule mb-3">
+        <h2 id="model-heading" class="text-[13px] font-medium">Per model</h2>
+      </div>
+      {% if model_rows %}
+        <table class="data-table">
+          <caption class="sr-only">Calls and tokens per requested model</caption>
+          <thead>
+            <tr>
+              <th scope="col">Model</th>
+              <th scope="col" class="text-right">Calls</th>
+              <th scope="col" class="text-right">In</th>
+              <th scope="col" class="text-right">Out</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in model_rows %}
+              <tr>
+                <td class="num">{{ row.model }}</td>
+                <td class="num text-right">{{ row.calls|compact }}</td>
+                <td class="num text-right">{{ row.input_tokens|compact }}</td>
+                <td class="num text-right">{{ row.output_tokens|compact }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="text-[13px] text-muted">No call in this period.</p>
+      {% endif %}
+    </section>
+
+    <section aria-labelledby="effort-heading">
+      <div class="lane-rule mb-3">
+        <h2 id="effort-heading" class="text-[13px] font-medium">Per effort</h2>
+      </div>
+      {% if effort_rows %}
+        <table class="data-table">
+          <caption class="sr-only">Calls and tokens per reasoning effort level</caption>
+          <thead>
+            <tr>
+              <th scope="col">Effort</th>
+              <th scope="col" class="text-right">Calls</th>
+              <th scope="col" class="text-right">In</th>
+              <th scope="col" class="text-right">Out</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in effort_rows %}
+              <tr>
+                <td class="num">{{ row.effort }}</td>
+                <td class="num text-right">{{ row.calls|compact }}</td>
+                <td class="num text-right">{{ row.input_tokens|compact }}</td>
+                <td class="num text-right">{{ row.output_tokens|compact }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="text-[13px] text-muted">No call in this period.</p>
+      {% endif %}
+    </section>
+
+    <section aria-labelledby="client-heading" class="lg:col-span-2">
+      <div class="lane-rule mb-3">
+        <h2 id="client-heading" class="text-[13px] font-medium">Top clients</h2>
+      </div>
+      {% if client_rows %}
+        <table class="data-table">
+          <caption class="sr-only">Fifteen busiest client labels</caption>
+          <thead>
+            <tr>
+              <th scope="col">Client</th>
+              <th scope="col" class="text-right">Calls</th>
+              <th scope="col" class="text-right">In</th>
+              <th scope="col" class="text-right">Out</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in client_rows %}
+              <tr>
+                <td>{{ row.client }}</td>
+                <td class="num text-right">{{ row.calls|compact }}</td>
+                <td class="num text-right">{{ row.input_tokens|compact }}</td>
+                <td class="num text-right">{{ row.output_tokens|compact }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="text-[13px] text-muted">No call in this period.</p>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

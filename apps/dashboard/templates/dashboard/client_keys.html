@@ -1,0 +1,316 @@
+{% extends "dashboard/base.html" %}
+{% load console %}
+
+{% block title %}Client keys{% endblock %}
+
+{% block content %}
+  <div class="lane-rule mb-4">
+    <h1 class="text-[17px] font-semibold tracking-tight">Client keys</h1>
+    <span class="text-[12px] text-muted">credentials your agents present to this gateway</span>
+  </div>
+
+  {% if new_key %}
+    <section class="panel mb-6 border-accent/40 p-4" aria-labelledby="new-key-heading">
+      <h2 id="new-key-heading" class="text-[13px] font-medium">Copy this key now</h2>
+      <p class="mt-1 text-[12px] text-muted">
+        The gateway stores only a hash, so this is the single time the value can be shown.
+      </p>
+      <p id="new-key-value" class="num mt-3 select-all break-all border border-line bg-paper p-3 text-[13px]">
+        {{ new_key }}
+      </p>
+      <div class="mt-2 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="btn"
+          data-copy-target="new-key-value"
+          data-copy-label="Copy key"
+          data-copy-done="Key copied"
+          data-copy-failed="Clipboard blocked, the key is selected: press Ctrl/Cmd+C"
+        >Copy key</button>
+        <span class="text-[11px] text-muted" role="status" data-copy-status></span>
+      </div>
+
+      {% if new_key_purpose == "claude_code" %}
+        <div class="mt-4 border-t border-line pt-3">
+          <h3 class="text-[12px] font-medium">Install it on a Claude Code machine</h3>
+          <p class="mt-1 text-[12px] text-muted">
+            Claude Code reads its endpoint from <span class="num">~/.claude/settings.json</span>,
+            and that file wins over exported variables, so an
+            <span class="num">export ANTHROPIC_BASE_URL=...</span> alone does not move it.
+            The installer writes a separate profile and a <span class="num">claude-gw</span>
+            wrapper that loads it, and leaves your settings file untouched.
+          </p>
+          <p class="mt-3 text-[11px] text-muted">Linux / macOS</p>
+          <pre id="new-key-install" class="num mt-1 overflow-x-auto contain-paint border border-line p-3 text-[11px]">curl -fsSL {{ request.scheme }}://{{ request.get_host }}/install.sh | bash -s -- --token {{ new_key }}</pre>
+          <div class="mt-2">
+            <button
+              type="button"
+              class="btn"
+              data-copy-target="new-key-install"
+              data-copy-label="Copy install command"
+              data-copy-done="Command copied"
+              data-copy-failed="Clipboard blocked, the command is selected: press Ctrl/Cmd+C"
+            >Copy install command</button>
+          </div>
+          <p class="mt-3 text-[11px] text-muted">Windows (PowerShell)</p>
+          <pre id="new-key-install-ps" class="num mt-1 overflow-x-auto contain-paint border border-line p-3 text-[11px]">$env:OPEN_GATEWAY_TOKEN = "{{ new_key }}"; irm {{ request.scheme }}://{{ request.get_host }}/install.ps1 | iex</pre>
+          <div class="mt-2">
+            <button
+              type="button"
+              class="btn"
+              data-copy-target="new-key-install-ps"
+              data-copy-label="Copy PowerShell"
+              data-copy-done="Command copied"
+              data-copy-failed="Clipboard blocked, the command is selected: press Ctrl/Cmd+C"
+            >Copy PowerShell</button>
+          </div>
+          <p class="mt-3 text-[11px] text-muted">
+            Both write a wrapper plus a profile, and both can be undone: see
+            <span class="num">README.md</span> section "Install on a client machine".
+          </p>
+        </div>
+      {% elif new_key_purpose == "openai_agent" %}
+        <div class="mt-4 border-t border-line pt-3">
+          <h3 class="text-[12px] font-medium">Point an agent at this gateway</h3>
+          <p class="mt-1 text-[12px] text-muted">
+            An OpenAI compatible agent (Hermes, pi, opencode, a script) only needs the
+            variables below. Paste them into whatever that tool reads, and it talks to the
+            pool.
+          </p>
+          <pre id="new-key-env-openai" class="num mt-3 overflow-x-auto contain-paint border border-line p-3 text-[11px] text-muted">export OPENAI_BASE_URL="{{ request.scheme }}://{{ request.get_host }}"
+export OPENAI_API_KEY="{{ new_key }}"</pre>
+          <div class="mt-2">
+            <button
+              type="button"
+              class="btn"
+              data-copy-target="new-key-env-openai"
+              data-copy-label="Copy env block"
+              data-copy-done="Env copied"
+              data-copy-failed="Clipboard blocked, the block is selected: press Ctrl/Cmd+C"
+            >Copy env block</button>
+          </div>
+          <p class="mt-3 text-[11px] text-muted">
+            One base URL for both dialects. If the client appends its own suffix
+            (<span class="num">/v1</span>, <span class="num">/api</span>) it still lands on
+            this gateway.
+          </p>
+        </div>
+      {% else %}
+        <div class="mt-4 border-t border-line pt-3">
+          <h3 class="text-[12px] font-medium">Environment variables</h3>
+          <p class="mt-1 text-[12px] text-muted">
+            One base URL for both dialects. If the client appends its own suffix
+            (<span class="num">/v1</span>, <span class="num">/api</span>) it still lands on
+            this gateway.
+          </p>
+          <pre id="new-key-env" class="num mt-3 overflow-x-auto contain-paint border border-line p-3 text-[11px] text-muted">export ANTHROPIC_BASE_URL="{{ request.scheme }}://{{ request.get_host }}"
+export ANTHROPIC_API_KEY="{{ new_key }}"
+export OPENAI_BASE_URL="{{ request.scheme }}://{{ request.get_host }}"
+export OPENAI_API_KEY="{{ new_key }}"</pre>
+          <div class="mt-2">
+            <button
+              type="button"
+              class="btn"
+              data-copy-target="new-key-env"
+              data-copy-label="Copy env block"
+              data-copy-done="Env copied"
+              data-copy-failed="Clipboard blocked, the block is selected: press Ctrl/Cmd+C"
+            >Copy env block</button>
+          </div>
+          <div class="mt-4 border-t border-line pt-3">
+            <h3 class="text-[12px] font-medium">Install it on a Claude Code machine</h3>
+            <p class="mt-1 text-[12px] text-muted">
+              Claude Code takes its endpoint from <span class="num">~/.claude/settings.json</span>,
+              which wins over exported variables, so the variables above do not move it. The
+              installer writes a separate profile and a <span class="num">claude-gw</span>
+              wrapper that loads it.
+            </p>
+            <p class="mt-3 text-[11px] text-muted">Linux / macOS</p>
+            <pre id="new-key-install" class="num mt-1 overflow-x-auto contain-paint border border-line p-3 text-[11px]">curl -fsSL {{ request.scheme }}://{{ request.get_host }}/install.sh | bash -s -- --token {{ new_key }}</pre>
+            <div class="mt-2">
+              <button
+                type="button"
+                class="btn"
+                data-copy-target="new-key-install"
+                data-copy-label="Copy install command"
+                data-copy-done="Command copied"
+                data-copy-failed="Clipboard blocked, the command is selected: press Ctrl/Cmd+C"
+              >Copy install command</button>
+            </div>
+            <p class="mt-3 text-[11px] text-muted">Windows (PowerShell)</p>
+            <pre id="new-key-install-ps" class="num mt-1 overflow-x-auto contain-paint border border-line p-3 text-[11px]">$env:OPEN_GATEWAY_TOKEN = "{{ new_key }}"; irm {{ request.scheme }}://{{ request.get_host }}/install.ps1 | iex</pre>
+            <div class="mt-2">
+              <button
+                type="button"
+                class="btn"
+                data-copy-target="new-key-install-ps"
+                data-copy-label="Copy PowerShell"
+                data-copy-done="Command copied"
+                data-copy-failed="Clipboard blocked, the command is selected: press Ctrl/Cmd+C"
+              >Copy PowerShell</button>
+            </div>
+            <p class="mt-3 text-[11px] text-muted">
+              Both write a wrapper plus a profile, and both can be undone: see
+              <span class="num">README.md</span> section "Install on a client machine".
+            </p>
+          </div>
+        </div>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  <div class="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+    <section aria-labelledby="keys-heading">
+      <div class="lane-rule mb-2">
+        <h2 id="keys-heading" class="text-[13px] font-medium">Issued keys</h2>
+        <span class="num text-[11px] text-muted">{{ key_page.total }}</span>
+      </div>
+
+      <nav aria-label="Filter by status" class="mb-3 flex items-center justify-end gap-1">
+        <a
+          class="btn {% if key_status == 'active' %}border-accent text-accent{% endif %}"
+          href="{% querystring status='active' page=1 %}"
+          {% if key_status == 'active' %}aria-current="page"{% endif %}
+          >Active</a
+        >
+        <a
+          class="btn {% if key_status == 'revoked' %}border-accent text-accent{% endif %}"
+          href="{% querystring status='revoked' page=1 %}"
+          {% if key_status == 'revoked' %}aria-current="page"{% endif %}
+          >Revoked</a
+        >
+        <a
+          class="btn {% if key_status == 'all' %}border-accent text-accent{% endif %}"
+          href="{% querystring status='all' page=1 %}"
+          {% if key_status == 'all' %}aria-current="page"{% endif %}
+          >All</a
+        >
+      </nav>
+
+      {% if keys %}
+        <div class="overflow-x-auto contain-paint">
+          <table class="data-table">
+            <caption class="sr-only">Client API keys with status and last use</caption>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Prefix</th>
+                <th scope="col">Status</th>
+                <th scope="col">Last used</th>
+                <th scope="col">Expires</th>
+                <th scope="col" class="sticky right-0 bg-panel">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for key in keys %}
+                <tr>
+                  <td>
+                    {{ key.name }}
+                    {% if key.owner_email %}
+                      <span class="block text-[11px] text-muted">{{ key.owner_email }}</span>
+                    {% endif %}
+                    <span class="mt-0.5 block">
+                      {% if key.purpose == "claude_code" %}
+                        <span class="badge badge-neutral">Claude Code</span>
+                      {% elif key.purpose == "openai_agent" %}
+                        <span class="badge badge-neutral">OpenAI agent</span>
+                      {% else %}
+                        <span class="badge badge-neutral">any</span>
+                      {% endif %}
+                    </span>
+                  </td>
+                  <td class="num text-muted">{{ key.token_prefix }}</td>
+                  <td>
+                    {% if key.is_active %}
+                      <span class="badge badge-ok">active</span>
+                    {% else %}
+                      <span class="badge badge-neutral">revoked {{ key.revoked_at|date:"d M" }}</span>
+                    {% endif %}
+                  </td>
+                  <td class="num whitespace-nowrap text-muted">
+                    {% if key.last_used_at %}{{ key.last_used_at|date:"d M H:i" }}{% else %}never{% endif %}
+                  </td>
+                  <td class="num whitespace-nowrap text-muted">
+                    {% if key.expires_at %}{{ key.expires_at|date:"d M Y" }}{% else %}no expiry{% endif %}
+                  </td>
+                  <td class="sticky right-0 bg-panel text-right">
+                    {% if key.is_active %}
+                      <form method="post" action="{% url 'console-client-key-revoke' key.id %}" class="m-0">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-danger">Revoke</button>
+                      </form>
+                    {% elif deletable_keys|lookup:key.id %}
+                      <form method="post" action="{% url 'console-client-key-delete' key.id %}" class="m-0">
+                        {% csrf_token %}
+                        <button type="submit" class="btn">Delete</button>
+                      </form>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p class="num text-[11px] text-muted">
+            rows {{ key_page.start_index }}-{{ key_page.end_index }} of {{ key_page.total }}
+          </p>
+          <nav aria-label="Pagination" class="flex items-center gap-1">
+            {% if key_page.has_previous %}
+              <a class="btn" href="{% querystring page=key_page.page|add:-1 %}">Newer</a>
+            {% endif %}
+            {% for number in key_page.page_range %}
+              <a
+                class="btn {% if number == key_page.page %}border-accent text-accent{% endif %}"
+                href="{% querystring page=number %}"
+                {% if number == key_page.page %}aria-current="page"{% endif %}
+                >{{ number }}</a
+              >
+            {% endfor %}
+            {% if key_page.has_next %}
+              <a class="btn" href="{% querystring page=key_page.page|add:1 %}">Older</a>
+            {% endif %}
+          </nav>
+        </div>
+      {% else %}
+        <div class="panel p-5">
+          <h3 class="text-[13px] font-medium">
+            {% if key_status == "active" %}No active client key{% elif key_status == "revoked" %}No revoked key{% else %}No client key yet{% endif %}
+          </h3>
+          <p class="mt-1 max-w-[58ch] text-[13px] text-muted">
+            Every proxy request is authenticated. Nothing can call the gateway until you issue a
+            key with the form on the right.
+          </p>
+        </div>
+      {% endif %}
+    </section>
+
+    <section aria-labelledby="create-heading">
+      <div class="lane-rule mb-3">
+        <h2 id="create-heading" class="text-[13px] font-medium">Issue a key</h2>
+      </div>
+      <form method="post" class="panel flex flex-col gap-3 p-4" autocomplete="off" novalidate>
+        {% csrf_token %}
+        {% if form.non_field_errors %}
+          <ul class="border border-line px-3 py-2 text-[12px] text-fail" role="list">
+            {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+          </ul>
+        {% endif %}
+        {% for field in form %}
+          <div>
+            <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% if field.help_text %}<p class="field-help">{{ field.help_text }}</p>{% endif %}
+            {% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}
+          </div>
+        {% endfor %}
+        <button type="submit" class="btn btn-primary">Create key</button>
+        <p class="text-[11px] text-muted">
+          Revoking writes a tombstone before it drops the cache entry, so a revoked key stops
+          working immediately instead of after its 60 second cache window. A revoked key can be
+          deleted for good a week later.
+        </p>
+      </form>
+    </section>
+  </div>
+{% endblock %}
