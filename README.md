@@ -11,6 +11,13 @@ dari server.
   <img src="docs/screenshots/console-client-keys.png" alt="Konsol open-gateway: daftar client key dengan paginasi dan filter status" width="900">
 </p>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-amber.svg" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/python-3.13-3776AB.svg" alt="Python 3.13">
+  <img src="https://img.shields.io/badge/django-5.2-092E20.svg" alt="Django 5.2">
+  <img src="https://img.shields.io/badge/relay-Anthropic_%20%2B%20OpenAI-D4A574.svg" alt="Anthropic and OpenAI">
+</p>
+
 Implementasinya mengikuti spesifikasi di `docs/` (arsitektur, proxy flow, routing pool,
 audit/analisis, skema & kontrak API) dan menambahkan permukaan OpenAI yang belum ada di
 dokumen tersebut.
@@ -516,6 +523,28 @@ REDIS_URL=redis://127.0.0.1:6379/0
 - Log, Redis, tabel audit, dan UI hanya memakai `token_fingerprint` (sha256[:16]) dan
   `token_label` (`<12 awal>...<4 akhir>`).
 
+## Penggunaan yang wajar
+
+Gateway ini meneruskan permintaan ke akun milik Anda sendiri, jadi **Anda** yang
+bertanggung jawab atas kepatuhan terhadap ketentuan layanan Anthropic dan OpenAI atas
+token langganan atau API key yang Anda pakai. Repo ini tidak menyediakan kredensial, tidak
+membypass kuota, dan tidak memalsukan identitas: memakai akun orang lain hanya untuk
+mengurangi rate limit, atau memalsukan identitas klien untuk mendapat attribut biaya yang
+bukan haknya, berarti Anda melanggar ketentuan layanan itu.
+
+Dua hal yang secara sengaja tidak dikerjakan di sini, dan sebaiknya tetap begitu:
+
+- **Gateway tidak memalsukan deklarasi klien.** Klien pihak ketiga yang mengirim blok
+  `system` dengan gaya "You are a Claude agent, built on Anthropic's Claude Agent SDK"
+  ditolak Anthropic dengan 429 atau 400 extra usage, dan gateway meneruskan jawaban itu
+  apa adanya, bukan menirukan blok itu untuk lolos. Menirunya berarti membebankan pemakaian
+  ke langganan yang memang tidak mencakup.
+- **Token langganan dipakai apa adanya.** Akun yang dianggap tidak entitled oleh penyedia
+  akan ditolak oleh penyedia, bukan oleh gateway.
+
+Kalau Anda hanya memakai akun dan API key milik Anda sendiri, dengan penggunaan yang
+wajar, repo ini adalah alatnya.
+
 ## Catatan penyimpangan dari `docs/`
 
 - Skema docs memakai tabel `claude_account`. Karena routing, cooldown, rate-limit, dan
@@ -532,3 +561,8 @@ REDIS_URL=redis://127.0.0.1:6379/0
 - Payload klien tidak pernah diubah untuk Anthropic. Untuk akun ChatGPT, request
   `/chat/completions` memang harus diterjemahkan karena backend Codex hanya menerima
   bentuk Responses API.
+
+## Lisensi
+
+MIT, lihat [`LICENSE`](LICENSE). Kode di repo ini boleh dipakai, dimodifikasi, dan
+didistribusikan ulang dengan tetap menyebut asalnya.
