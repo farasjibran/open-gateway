@@ -276,9 +276,15 @@ GATEWAY_PROBE_MODEL_CHATGPT = os.environ.get("GATEWAY_PROBE_MODEL_CHATGPT", "")
 #: Model catalog cache and the client version the Codex catalog asks for. The version is
 #: required and it decides the answer: asked with a stale one, the same token gets a catalog
 #: without the current models (``gpt-6-luna`` only appears from 1.0.0 on). What the account's
-#: own client reported in real traffic wins over this default, which therefore only covers an
-#: account that has never relayed a CLI request.
+#: own client reported in real traffic wins over this default, and the newest published
+#: release wins over this default too (see ``apps.gateway.clientversion``), so this value is
+#: the last resort: a gateway that cannot reach the registry.
 GATEWAY_CHATGPT_CLIENT_VERSION = os.environ.get("GATEWAY_CHATGPT_CLIENT_VERSION", "1.0.0")
+#: How long a looked up CLI release is trusted. A release per day is plenty.
+GATEWAY_CLI_VERSION_TTL_SECONDS = env_int("GATEWAY_CLI_VERSION_TTL_SECONDS", 6 * 60 * 60)
+#: Whether the scheduled work may look up the newest published CLI releases. Off means
+#: the gateway only uses the versions it learns from real traffic.
+GATEWAY_CLI_VERSION_ENABLED = env_bool("GATEWAY_CLI_VERSION_ENABLED", True)
 GATEWAY_MODEL_CATALOG_TTL_SECONDS = int(
     os.environ.get("GATEWAY_MODEL_CATALOG_TTL_SECONDS", str(6 * 60 * 60))
 )

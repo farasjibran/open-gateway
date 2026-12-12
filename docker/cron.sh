@@ -5,6 +5,7 @@
 #   * snapshot_tokens  every tick        -> 5 minutes
 #   * probe_tokens     every third tick  -> 15 minutes
 #   * check_health     every second tick -> 10 minutes
+#   * refresh_cli_versions every twelfth tick -> 1 hour
 #   * purge_snapshots  once a day at 01:30
 set -e
 
@@ -29,6 +30,12 @@ while true; do
 
   if [ $((tick % 2)) -eq 0 ]; then
     python manage.py check_health || echo "check_health failed"
+  fi
+
+  # The newest published CLI releases. The Codex catalog is gated by that generation, so a
+  # stale version hides the models the plan does include.
+  if [ $((tick % 12)) -eq 0 ]; then
+    python manage.py refresh_cli_versions || echo "refresh_cli_versions failed"
   fi
 
   if [ "$(date +%H:%M)" = "01:30" ]; then

@@ -15,7 +15,7 @@ from typing import Any, Callable
 from django.conf import settings
 from django.http import HttpRequest, JsonResponse
 
-from .. import cooldown, ratelimit
+from .. import clientversion, cooldown, ratelimit
 from ..clock import now as clock_now
 from ..models import GatewayApiKey, UpstreamAccount
 
@@ -119,6 +119,10 @@ def account_payload(account: UpstreamAccount) -> dict[str, Any]:
         ),
         "health_latency_ms": account.health_latency_ms,
         "health_detail": account.health_detail,
+        # Which client generation talks to this account. The Codex catalog is gated by it.
+        "cli_version": clientversion.version_for(
+            account.token_fingerprint, account.provider, account.auth_type
+        ),
     }
 
 

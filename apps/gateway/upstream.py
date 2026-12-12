@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from functools import lru_cache
 from typing import Any, Mapping
 
 import httpx
 from django.conf import settings
 
-from . import cache
+from . import clientversion
 from .models import AuthType, Provider
 from .pool import PoolAccount
 
@@ -25,7 +24,7 @@ logger = logging.getLogger(__name__)
 #: The Codex CLI names itself in its user agent, and that version is what gates the model
 #: catalog: the same token asked with ``client_version=0.0.0`` hides ``gpt-6-luna`` and with
 #: ``0.175.0`` lists it. So the version is learned from real traffic, not guessed.
-CODEX_USER_AGENT = re.compile(r"codex_cli_rs/(\d+\.\d+\.\d+)")
+CODEX_USER_AGENT = clientversion.CODEX_USER_AGENT
 
 USER_AGENT = "open-gateway/0.1"
 
@@ -136,6 +135,9 @@ def anthropic_headers(account: PoolAccount, incoming: Mapping[str, str]) -> dict
     if accept:
         headers["accept"] = accept
 
+    # Relaying the real CLI is when we learn which client generation is talking to us.
+    remember_claude_cli_version(account, headers["user-agent"])
+
     if account.auth_type == AuthType.OAUTH:
         # Sending an OAuth token in x-api-key, or omitting this beta flag, yields a 401.
         headers["authorization"] = f"Bearer {account.token}"
@@ -152,23 +154,24 @@ def anthropic_headers(account: PoolAccount, incoming: Mapping[str, str]) -> dict
 
 def codex_client_version(user_agent: str) -> str:
     """``0.175.0`` out of ``codex_cli_rs/0.175.0 (...)``, or empty when it is not the CLI."""
-    match = CODEX_USER_AGENT.search(user_agent or "")
-    return match.group(1) if match else ""
+    return clientversion.codex_version(user_agent)
 
 
 def remember_codex_client_version(account: PoolAccount, version: str) -> None:
     """Keep the version this account's own client reported, for its next catalog call."""
-    if not version or not account.token_fingerprint:
-        return
-    key = cache.KEY_CHATGPT_VERSION.format(fingerprint=account.token_fingerprint)
-    if cache.safe_get(key) != version:
-        cache.safe_set(key, version, timeout=settings.GATEWAY_MODEL_CATALOG_TTL_SECONDS)
+    clientversion.remember_version(account.token_fingerprint, "openai", version)
 
 
 def codex_client_version_for(account: PoolAccount) -> str:
-    """The version to ask the Codex catalog with: what we saw, else the configured default."""
-    key = cache.KEY_CHATGPT_VERSION.format(fingerprint=account.token_fingerprint)
-    return str(cache.safe_get(key) or settings.GATEWAY_CHATGPT_CLIENT_VERSION)
+    """The version to ask the Codex catalog with.
+
+    What the account's own client reported wins, then the newest published release, then
+    the configured default. The middle one is what keeps the catalog honest: a hardcoded
+    fallback goes stale and a stale version hides the models the plan does include.
+    """
+    return clientversion.codex_catalog_version(
+        clientversion.learned_version(account.token_fingerprint, "openai")
+    )
 
 
 def openai_headers(
@@ -190,6 +193,15 @@ def openai_headers(
         # Relaying the real CLI is when we learn which catalog generation to ask for.
         remember_codex_client_version(account, codex_client_version(headers["user-agent"]))
     return headers
+
+
+def remember_claude_cli_version(account: PoolAccount, user_agent: str) -> None:
+    """Keep the Claude Code version this account's client reported, for the console."""
+    clientversion.remember_version(
+        account.token_fingerprint,
+        "anthropic",
+        clientversion.claude_cli_version(user_agent),
+    )
 
 
 def extract_error_message(provider: str, body: bytes) -> str:

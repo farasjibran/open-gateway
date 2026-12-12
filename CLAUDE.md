@@ -30,6 +30,7 @@ uv run python manage.py check --deploy            # with DJANGO_DEBUG=0
 uv run python manage.py snapshot_tokens           # every 5 min
 uv run python manage.py probe_tokens              # every 15 min, quota windows
 uv run python manage.py check_health              # every 10 min, real health
+uv run python manage.py refresh_cli_versions      # hourly, newest CLI releases
 uv run python manage.py purge_snapshots           # daily
 uv run python manage.py seed_accounts             # import LLM_PROXY_ANTHROPIC_KEYS
 ```
@@ -221,10 +222,16 @@ even though an explicit request for one still works: they are not a choice to ad
 
 **The Codex catalog is gated by client version, so the version is learned, not guessed.**
 `client_version` is required, and a stale value silently hides current models: with `0.0.0`
-the same token gets a list without `gpt-6-luna`. `upstream.openai_headers` records the
-`codex_cli_rs/x.y.z` user agent of every relayed request per account
-(`cache.KEY_CHATGPT_VERSION`), and `upstream.codex_client_version_for` returns that before
-falling back to `GATEWAY_CHATGPT_CLIENT_VERSION`.
+the same token gets a list without `gpt-6-luna`. The version has three sources, in order
+(`apps/gateway/clientversion.py`): what the account's own client reported (the
+`codex_cli_rs/x.y.z` user agent of every relayed request, per account, in
+`cache.KEY_CHATGPT_VERSION`), then the newest published release (the npm registry, looked up
+by `manage.py refresh_cli_versions` on the hourly cron tick, cached in
+`cache.KEY_CLI_LATEST`), then `GATEWAY_CHATGPT_CLIENT_VERSION`. The middle source is why the
+version is not a constant: a hardcoded default goes stale, and a stale version hides the
+models the plan does include, with no operator action to notice. The lookup is in the
+scheduled work and never in the relay path, because the relay must not wait on a second
+provider.
 
 **The extra-usage policy is stated upstream and captured, not guessed.**
 `anthropic-ratelimit-unified-overage-status` (plus `-overage-disabled-reason`) says whether a

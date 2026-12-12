@@ -36,6 +36,10 @@ KEY_PROBE_CATALOG = "gw:probe:catalog:{fingerprint}"
 KEY_PROBE_MODEL = "gw:probe:model:{fingerprint}"
 # Codex client version seen from this account's real traffic (gates its model catalog)
 KEY_CHATGPT_VERSION = "gw:chatgpt:version:{fingerprint}"
+# Claude Code version seen from this account's real traffic (shown in the console)
+KEY_CLAUDE_VERSION = "gw:claude:version:{fingerprint}"
+# Newest published release of a CLI package, looked up in the npm registry
+KEY_CLI_LATEST = "gw:cli:latest:{package}"
 # Merged model list the public ``/api/v1/models`` answers with, per requested scope
 KEY_MODEL_INDEX = "gw:models:index:{scope}"
 # Which pool owns a model id, accumulated from every catalog read (used by routing)

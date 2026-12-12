@@ -16,7 +16,7 @@ from django.db.models import Count, Max, Q, QuerySet, Sum
 from django.db.models.functions import TruncDate, TruncHour
 from django.utils import timezone
 
-from . import clock, cooldown, ratelimit, snapshots
+from . import clock, clientversion, cooldown, ratelimit, snapshots
 from .models import ProxyCall, TokenSnapshot, UpstreamAccount
 
 PERIOD_CHOICES = (1, 7, 14, 30, 90)
@@ -319,6 +319,11 @@ def account_rows(
                 "health_checked_at": account.health_checked_at,
                 "health_latency_ms": account.health_latency_ms,
                 "health_detail": account.health_detail,
+                # Which client generation is actually talking to this account. The Codex
+                # catalog is gated by it, so a stale version hides models.
+                "cli_version": clientversion.version_for(
+                    fingerprint, account.provider, account.auth_type
+                ),
             }
         )
     return rows

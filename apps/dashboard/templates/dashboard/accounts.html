@@ -54,6 +54,9 @@
                     priority {{ row.priority }} · weight {{ row.weight }} · {{ row.calls|compact }} call{{ row.calls|pluralize }}
                     · {{ row.error_rate|percent }} errors
                   </p>
+                  {% if row.cli_version %}
+                    <p class="num mt-1 text-[11px] text-muted">CLI {{ row.cli_version }}</p>
+                  {% endif %}
                   {% if row.notes %}<p class="mt-1 text-[11px] text-muted">{{ row.notes }}</p>{% endif %}
                 </div>
 

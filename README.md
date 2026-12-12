@@ -357,10 +357,13 @@ kredensial), tapi client key yang dikirim tetap divalidasi.
 
 Katalog Codex bergantung pada generasi klien: `client_version` wajib, dan versi yang terlalu
 tua menyembunyikan model yang sekarang ada (dengan `0.0.0` id `gpt-6-luna` tidak muncul sama
-sekali; dengan `0.175.0` muncul). Jadi gateway belajar dari traffic nyata: user agent
-`codex_cli_rs/x.y.z` disimpan per akun lalu dipakai untuk panggilan katalog berikutnya, dan
-`GATEWAY_CHATGPT_CLIENT_VERSION` (default `1.0.0`) hanya nilai awal sebelum akun itu pernah
-meneruskan request CLI sungguhan.
+sekali; dengan `0.175.0` muncul). Sumber versinya berurutan: **user agent
+`codex_cli_rs/x.y.z` yang dilaporkan akun itu sendiri** (dipakai traffic nyata, jadi versi
+generasi yang memang ditanyakan), lalu **rilis terbaru yang published** (dicari di npm
+registry oleh `manage.py refresh_cli_versions`, tiap jam di `docker/cron.sh`), lalu
+`GATEWAY_CHATGPT_CLIENT_VERSION` (default `1.0.0`) sebagai nilai akhir kalau gateway tidak
+bisa menjangkau registry. Versi hardcode yang dipakai sebagai nilai awal saja akan diam-diam
+kedaluwarsa, dan versi kedaluwarsa menyembunyikan model yang memang termasuk paket.
 
 Entri dengan `visibility: "hide"` pada akun ChatGPT (`gpt-reserve`, `codex-auto-review`, dan
 `gpt-5.6-terra` di plan gratis) tidak didaftarkan walaupun request eksplisit ke id itu masih
