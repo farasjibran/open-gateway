@@ -27,7 +27,7 @@ A 200 clears the entry, so a plan upgrade or an extra-usage top-up needs no oper
 
 from __future__ import annotations
 
-from typing import Mapping
+from typing import Any, Mapping
 
 from django.conf import settings
 
@@ -42,13 +42,82 @@ MAX_REFUSED = 64
 CLI_CLASS = "cli"
 THIRD_PARTY_CLASS = "third_party"
 
+#: Anthropic states the caller's class itself, in the response body, when it applies the
+#: third-party extra usage policy: ``Third-party apps now draw from your extra usage, not
+#: your plan limits.`` That sentence is the provider talking about the caller it saw, not
+#: the caller talking about itself, so it outranks anything the client declared.
+THIRD_PARTY_MARKERS = ("third-party", "third party")
 
-def client_class(headers: Mapping[str, str]) -> str:
-    """Which kind of caller this is, from its own client identity headers."""
+#: What Anthropic actually gates model access on, for a subscription token. Verified by
+#: bisection against ``api.anthropic.com``: a minimal request is answered 200 when it
+#: carries this declaration in ``system`` and with a bare 429 when it does not, and the
+#: header set is irrelevant (every header individually still answers 200). So the body
+#: declaration is the fact the provider itself acts on, and it is the signal the gateway
+#: can read without guessing from a claim the caller made about itself.
+CLI_BODY_MARKER = "you are a claude agent"
+
+
+def body_declares_cli(body: Mapping[str, Any] | None) -> bool:
+    """True when the request body carries the first-party client declaration.
+
+    The gateway forwards the body untouched (``providers/anthropic.py:adapt_request``), so
+    the declaration a client sends is the one upstream sees. This is the same fact the
+    provider acts on, read from the same place, so it does not depend on the caller
+    describing itself accurately.
+    """
+    if not isinstance(body, Mapping):
+        return False
+    return CLI_BODY_MARKER in _body_text(body.get("system")).lower()
+
+
+def _body_text(value: Any) -> str:
+    """Flatten a ``system`` value into plain text, whichever shape it has."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        return str(value.get("text") or "")
+    if isinstance(value, (list, tuple)):
+        return " ".join(_body_text(item) for item in value)
+    return ""
+
+
+def client_class(headers: Mapping[str, str], body: Mapping[str, Any] | None = None) -> str:
+    """Which kind of caller this is.
+
+    The body declaration wins, because that is the fact the provider acts on: Anthropic
+    gates model access for a subscription token on the declaration in ``system``, not on
+    the headers (verified by bisection against ``api.anthropic.com``). A header is a claim
+    and a claim can be made by anyone, so a caller that declares itself Claude Code in its
+    user agent is only treated as Claude Code when its body carries the declaration too.
+
+    With no declaration the caller is a third party, whatever it says about itself. That is
+    the safe direction: a third party loses the models the plan only covers for the first
+    party client, while the first party client never loses anything, because Claude Code
+    sends the declaration.
+    """
+    if body_declares_cli(body):
+        return CLI_CLASS
     agent = str(headers.get("user-agent") or "").lower()
     app = str(headers.get("x-app") or "").lower()
     if agent.startswith("claude-cli") or app == "cli":
         return CLI_CLASS
+    return THIRD_PARTY_CLASS
+
+
+def stated_client_class(provider: str, message: str) -> str | None:
+    """The class the provider itself stated, or ``None`` when it stated nothing.
+
+    Anthropic names the third-party policy in the error body, so a refusal that carries
+    that sentence is a statement about the caller: that caller is a third party, whatever
+    its own headers claimed.
+    """
+    if provider != "anthropic":
+        return None
+    lowered = str(message or "").lower()
+    if "extra usage" not in lowered:
+        return None
+    if not any(marker in lowered for marker in THIRD_PARTY_MARKERS):
+        return None
     return THIRD_PARTY_CLASS
 
 

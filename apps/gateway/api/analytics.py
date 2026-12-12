@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from django.http import HttpRequest, JsonResponse
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from .. import analysis, probe
@@ -151,10 +152,16 @@ def analysis_limit_trend(request: HttpRequest) -> JsonResponse:
     return JsonResponse(analysis.limit_trend(period, provider=provider))
 
 
+@csrf_exempt
 @require_http_methods(["POST"])
 @api_login_required
 def analysis_probe_limits(request: HttpRequest) -> JsonResponse:
-    """Force-refresh every account's quota window, then materialise a snapshot."""
+    """Force-refresh every account's quota window, then materialise a snapshot.
+
+    ``csrf_exempt`` like the other write endpoints, so the token caller reaches it. The
+    session caller still has to pass the CSRF check, which ``api_login_required`` does per
+    caller.
+    """
     from .. import snapshots
 
     summary = probe.probe_pool(only_missing=False)

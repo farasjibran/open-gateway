@@ -1,8 +1,18 @@
 """Shared helpers for the JSON management API.
 
 The API accepts a Django session (the console) or an ``X-Admin-Token`` header matching
-``GATEWAY_ADMIN_API_TOKEN`` (automation). Token callers are CSRF-exempt by definition;
-session callers authenticate through Django's normal session cookie.
+``GATEWAY_ADMIN_API_TOKEN`` (automation).
+
+The two callers need different protection, and that difference used to be missing. The
+session cookie rides along on every request, so a page on another site could make the
+operator's browser create accounts, change the routing strategy or mint client keys.
+Django's CSRF protection is what stops that, and the views are marked ``csrf_exempt`` so
+the token caller (which has no cookie and no CSRF token to present) is not turned away by
+it. That exemption used to cover the session caller too, which left the console's own
+cookie a way to write without a CSRF token.
+
+So the check runs per caller: the token path stays exempt (it is a header the browser
+never sends on its own), and the session path goes through Django's own CSRF check.
 """
 
 from __future__ import annotations
@@ -13,7 +23,8 @@ from functools import wraps
 from typing import Any, Callable
 
 from django.conf import settings
-from django.http import HttpRequest, JsonResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.middleware.csrf import CsrfViewMiddleware
 
 from .. import clientversion, cooldown, ratelimit
 from ..clock import now as clock_now
@@ -39,15 +50,55 @@ def _token_ok(request: HttpRequest) -> bool:
     return bool(supplied) and hmac.compare_digest(supplied, expected)
 
 
+def _session_user(request: HttpRequest):
+    """The logged in operator, or ``None``."""
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated:
+        return None
+    return user
+
+
 def api_login_required(view: Callable) -> Callable:
+    """Authenticate a management API call, and apply CSRF to the session path only.
+
+    The admin token is a header a browser does not send on its own, so a page on another
+    site cannot make the browser present it: that caller is exempt from the CSRF check by
+    construction. The session cookie is the opposite: it rides along on every request, so
+    a page on another site could make the operator's browser write to the gateway. That
+    caller goes through Django's own CSRF check, which is why the views are exempt from
+    the middleware but not from this.
+    """
+
     @wraps(view)
     def wrapper(request: HttpRequest, *args, **kwargs):
-        user = getattr(request, "user", None)
-        if (user is not None and user.is_authenticated) or _token_ok(request):
+        if _token_ok(request):
+            # The token identifies the caller itself, so there is no cookie to abuse.
+            return view(request, *args, **kwargs)
+        if _session_user(request) is not None:
+            rejected = _reject_without_csrf_token(request, view, args, kwargs)
+            if rejected is not None:
+                return rejected
             return view(request, *args, **kwargs)
         return JsonResponse({"error": "Authentication required."}, status=401)
 
     return wrapper
+
+
+def _reject_without_csrf_token(
+    request: HttpRequest, view: Callable, args: tuple, kwargs: dict
+) -> HttpResponse | None:
+    """Django's CSRF verdict for this request, or ``None`` when it passes.
+
+    The view is ``csrf_exempt``, so the middleware skipped it. That exemption is meant
+    for the token caller, so the same check is applied here to the session caller, where
+    it is the one thing standing between a login and a cross-site write.
+    """
+    middleware = CsrfViewMiddleware(lambda request: HttpResponse())
+    middleware.process_request(request)
+    verdict = middleware.process_view(request, view, args, kwargs)
+    if verdict is None:
+        return None
+    return verdict
 
 
 def parse_body(request: HttpRequest) -> dict[str, Any]:

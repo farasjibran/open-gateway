@@ -114,6 +114,11 @@ class CallContext:
     sticky: bool = False
     #: ``cli`` or ``third_party``: decides whether a refused model is held against this caller.
     client_class: str = entitlement.THIRD_PARTY_CLASS
+    #: True when the request body carries the first-party client declaration, which is the
+    #: fact the provider itself acts on. A refusal is only remembered against the CLI class
+    #: when this is true, so a caller that merely claims to be Claude Code cannot hide a
+    #: model from the real Claude Code.
+    cli_declared: bool = False
 
     @property
     def duration_ms(self) -> int:
@@ -242,7 +247,8 @@ async def handle(request: HttpRequest, dialect: Dialect, endpoint: str) -> HttpR
         effort=extract_effort(dialect.provider, body),
         stream=bool(body.get("stream", False)),
         session_key=session.session_key(dialect.provider, body, request.headers),
-        client_class=entitlement.client_class(request.headers),
+        client_class=entitlement.client_class(request.headers, body),
+        cli_declared=entitlement.body_declares_cli(body),
     )
 
     strategy = await sync_to_async(routing.active_strategy)()
@@ -348,6 +354,7 @@ async def _relay_json(
                 response.headers,
                 snapshot,
                 policy=policy,
+                message=message,
             )
             if parked_here:
                 parked.append(account.token_fingerprint)
@@ -438,6 +445,7 @@ async def _relay_stream(
                     response.headers,
                     snapshot,
                     policy=policy,
+                    message=message,
                 ):
                     parked.append(fingerprint)
                 else:
@@ -605,6 +613,7 @@ async def _park_or_blame(
     snapshot: dict[str, Any] | None,
     *,
     policy: bool = False,
+    message: str = "",
 ) -> bool:
     """Park an account only when the response itself blames its quota. True when parked.
 
@@ -614,19 +623,31 @@ async def _park_or_blame(
     refused for this client class so the listing stops offering it (``entitlement``), and no
     cooldown is written. Parking instead cost the pool its whole capacity for the fallback
     cooldown and told the client to retry in minutes.
+
+    The class the refusal is remembered against is the one the *provider* named, when it
+    named one, and otherwise the one the *body* proves. A header is a claim, and a caller
+    that claims to be Claude Code would otherwise be able to write a refusal against the
+    CLI class, and that refusal then hides the model from the real Claude Code, which the
+    subscription does cover. Anthropic itself gates model access on the declaration in the
+    body, so that is the signal the gateway reads.
     """
     if policy or (status == 429 and not ratelimit.has_quota_evidence(headers)):
+        stated = entitlement.stated_client_class(context.dialect.provider, message)
+        if stated:
+            kind = stated
+        elif context.cli_declared:
+            kind = entitlement.CLI_CLASS
+        else:
+            kind = entitlement.THIRD_PARTY_CLASS
         logger.info(
             "account %s refused %s for a %s caller (%s): not parking it",
             account.name,
             context.model or context.endpoint,
-            context.client_class,
+            kind,
             "third-party policy" if policy else "bare 429",
         )
         if context.model:
-            await sync_to_async(entitlement.remember)(
-                account, context.model, context.client_class
-            )
+            await sync_to_async(entitlement.remember)(account, context.model, kind)
         return False
     cooldown.mark(account.token_fingerprint, headers=headers, snapshot=snapshot)
     return True

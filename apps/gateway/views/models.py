@@ -232,6 +232,26 @@ async def _note_unknown_key(request: HttpRequest) -> None:
     )
 
 
+async def _calling_class(request: HttpRequest) -> str:
+    """Which class of caller this is, for the purpose of what the listing offers.
+
+    The listing is a GET, so there is no body to read the first-party declaration from,
+    and the headers are a claim that anyone can make. A caller that claims the CLI class
+    therefore only gets it with a key: the listing decides what a caller may see, so the
+    claim must be backed by a credential. An unauthenticated caller, or one whose key is
+    not ours, is a third party and sees the third party list.
+    """
+    agent = str(request.headers.get("user-agent") or "").lower()
+    app = str(request.headers.get("x-app") or "").lower()
+    if not (agent.startswith("claude-cli") or app == "cli"):
+        return entitlement.THIRD_PARTY_CLASS
+    raw = clientauth.extract_token(request.headers)
+    identity = await sync_to_async(clientauth.authenticate)(raw) if raw else None
+    if identity is None:
+        return entitlement.THIRD_PARTY_CLASS
+    return entitlement.CLI_CLASS
+
+
 @require_GET
 async def models(request: HttpRequest) -> JsonResponse:
     """``GET /api/v1/models``: what this caller can serve, on the surface it is using.
@@ -243,10 +263,29 @@ async def models(request: HttpRequest) -> JsonResponse:
     await _note_unknown_key(request)
 
     pool_name = calling_pool(request)
-    kind = entitlement.client_class(request.headers)
+    kind = await _calling_class(request)
+    refresh = request.GET.get("refresh") in {"1", "true"}
+    if refresh:
+        # A refresh re-reads every provider catalog, one request per account. The list
+        # itself is public, so without a key this endpoint was a way to make the gateway
+        # call upstream as fast as the caller could ask, with the operator's credentials
+        # and against the provider's rate limit. A refresh is an operator action, so it
+        # needs a key; a plain listing stays public.
+        raw = clientauth.extract_token(request.headers)
+        identity = await sync_to_async(clientauth.authenticate)(raw) if raw else None
+        if identity is None:
+            return JsonResponse(
+                {
+                    "error": {
+                        "type": "invalid_request_error",
+                        "message": "A refresh needs a client key. The list itself is public.",
+                    }
+                },
+                status=403,
+            )
     data = await build_index(
         [pool_name] if pool_name else None,
-        refresh=request.GET.get("refresh") in {"1", "true"},
+        refresh=refresh,
         client_class=kind,
     )
     return JsonResponse(
@@ -266,7 +305,7 @@ async def model_detail(request: HttpRequest, model_id: str) -> JsonResponse:
     await _note_unknown_key(request)
 
     pool_name = calling_pool(request)
-    kind = entitlement.client_class(request.headers)
+    kind = await _calling_class(request)
     for entry in await build_index([pool_name] if pool_name else None, client_class=kind):
         if entry["id"] == model_id:
             return JsonResponse(entry)

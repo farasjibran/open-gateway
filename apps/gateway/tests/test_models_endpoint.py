@@ -128,8 +128,11 @@ def test_an_unreachable_catalog_falls_back_to_observed_and_configured(
     assert {item["created"] for item in body["data"]} == {None}
 
 
-def test_the_list_is_cached_and_refresh_bypasses_it(client, make_account, upstream_mock):
+def test_the_list_is_cached_and_refresh_bypasses_it(
+    client, make_account, upstream_mock, client_key
+):
     make_account(provider="anthropic")
+    _, raw_key = client_key
 
     assert client.get(LIST_URL).status_code == 200
     first = len(upstream_mock.requests)
@@ -138,8 +141,28 @@ def test_the_list_is_cached_and_refresh_bypasses_it(client, make_account, upstre
     scope = "-".join(sorted(Provider.values)) + ":third_party"
     assert cache.safe_get(cache.KEY_MODEL_INDEX.format(scope=scope))
 
-    client.get(f"{LIST_URL}?refresh=1")
+    client.get(f"{LIST_URL}?refresh=1", HTTP_X_API_KEY=raw_key)
     assert len(upstream_mock.requests) > first
+
+
+def test_a_refresh_needs_a_key_because_it_costs_an_upstream_call(
+    client, make_account, upstream_mock
+):
+    """The list is public, but a refresh re-reads every catalog: that must not be free.
+
+    Without a key this endpoint was a way to make the gateway call upstream as fast as the
+    caller could ask, with the operator's credentials and against the provider's rate limit.
+    """
+    make_account(provider="anthropic")
+
+    response = client.get(f"{LIST_URL}?refresh=1")
+
+    assert response.status_code == 403
+    assert upstream_mock.requests == []
+
+    # The listing itself stays public: a client that probes before the key is pasted
+    # must still see the models.
+    assert client.get(LIST_URL).status_code == 200
 
 
 def test_a_probe_with_an_unknown_key_still_sees_the_list(client, make_account, upstream_mock, client_key):
@@ -239,7 +262,7 @@ def test_the_whole_catalogue_is_one_query_away(client, make_account, upstream_mo
 
 
 def test_a_model_every_account_refused_is_no_longer_advertised(
-    client, make_account, upstream_mock
+    client, make_account, upstream_mock, client_key
 ):
     """The catalog lists models a plan does not include; a bare 429 is the evidence that settles it.
 
@@ -250,56 +273,103 @@ def test_a_model_every_account_refused_is_no_longer_advertised(
     pool.invalidate()
     account = pool.get_accounts("anthropic")[0]
     entitlement.remember(account, "claude-sonnet-4-6")
+    _, raw_key = client_key
 
-    models = ids(client.get(f"{LIST_URL}?provider=anthropic&refresh=1"))
+    models = ids(
+        client.get(
+            f"{LIST_URL}?provider=anthropic&refresh=1",
+            HTTP_AUTHORIZATION=f"Bearer {raw_key}",
+        )
+    )
 
     assert "claude-sonnet-4-6" not in models
     assert "claude-haiku-4-5" in models
 
 
 def test_one_restricted_account_does_not_hide_a_model_another_can_serve(
-    client, make_account, upstream_mock
+    client, make_account, upstream_mock, client_key
 ):
     make_account(provider="anthropic", name="restricted")
     make_account(provider="anthropic", name="full")
     pool.invalidate()
     restricted = pool.get_accounts("anthropic")[0]
     entitlement.remember(restricted, "claude-sonnet-4-6")
+    _, raw_key = client_key
 
-    models = ids(client.get(f"{LIST_URL}?provider=anthropic&refresh=1"))
+    models = ids(
+        client.get(
+            f"{LIST_URL}?provider=anthropic&refresh=1",
+            HTTP_AUTHORIZATION=f"Bearer {raw_key}",
+        )
+    )
 
     assert "claude-sonnet-4-6" in models
 
 
-def test_a_refused_model_comes_back_once_it_answers(client, make_account, upstream_mock):
+def test_a_refused_model_comes_back_once_it_answers(
+    client, make_account, upstream_mock, client_key
+):
     make_account(provider="anthropic")
     pool.invalidate()
     account = pool.get_accounts("anthropic")[0]
     entitlement.remember(account, "claude-sonnet-4-6")
     entitlement.admit(account, "claude-sonnet-4-6")
+    _, raw_key = client_key
 
-    models = ids(client.get(f"{LIST_URL}?provider=anthropic&refresh=1"))
+    models = ids(
+        client.get(
+            f"{LIST_URL}?provider=anthropic&refresh=1",
+            HTTP_AUTHORIZATION=f"Bearer {raw_key}",
+        )
+    )
 
     assert "claude-sonnet-4-6" in models
 
 
 def test_a_model_refused_for_third_party_callers_stays_visible_to_claude_code(
-    client, make_account, upstream_mock
+    client, make_account, upstream_mock, client_key
 ):
     """The refusal Anthropic applies to a proxied agent does not apply to its own client."""
     make_account(provider="anthropic")
     pool.invalidate()
     account = pool.get_accounts("anthropic")[0]
     entitlement.remember(account, "claude-sonnet-4-6")
+    _, raw_key = client_key
+    auth = {"HTTP_X_API_KEY": raw_key}
 
-    agent = ids(client.get(f"{LIST_URL}?provider=anthropic&refresh=1"))
+    agent = ids(client.get(f"{LIST_URL}?provider=anthropic&refresh=1", **auth))
     cli = ids(
         client.get(
             f"{LIST_URL}?provider=anthropic&refresh=1",
             HTTP_USER_AGENT="claude-cli/2.0.30 (external, cli)",
             HTTP_X_APP="cli",
+            **auth,
         )
     )
 
     assert "claude-sonnet-4-6" not in agent
     assert "claude-sonnet-4-6" in cli
+
+
+def test_claiming_the_cli_headers_without_a_key_does_not_unlock_the_list(
+    client, make_account, upstream_mock, client_key
+):
+    """The listing decides what a caller may see, so the claim needs a credential.
+
+    The headers are a claim anyone can make. Without a key the caller is a third party,
+    so it must not be offered the models the third party class was refused.
+    """
+    make_account(provider="anthropic")
+    pool.invalidate()
+    account = pool.get_accounts("anthropic")[0]
+    entitlement.remember(account, "claude-sonnet-4-6")
+
+    claimed = ids(
+        client.get(
+            f"{LIST_URL}?provider=anthropic",
+            HTTP_USER_AGENT="claude-cli/2.0.30 (external, cli)",
+            HTTP_X_APP="cli",
+        )
+    )
+
+    assert "claude-sonnet-4-6" not in claimed

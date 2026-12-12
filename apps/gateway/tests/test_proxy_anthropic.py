@@ -19,6 +19,16 @@ from apps.gateway.tests.conftest import (
 
 MESSAGES_URL = "/api/v1/messages"
 
+#: The declaration Anthropic gates model access on for a subscription token. Verified by
+#: bisection against ``api.anthropic.com``: a minimal request is answered 200 when it
+#: carries this and with a bare 429 when it does not.
+CLI_SYSTEM = [
+    {
+        "type": "text",
+        "text": "You are a Claude agent, built on Anthropic's Claude Agent SDK.",
+    }
+]
+
 
 def payload(**overrides):
     body = {
@@ -739,7 +749,42 @@ def test_the_third_party_policy_400_is_a_model_refusal_not_a_bad_request(
 
 
 def test_claude_code_is_a_different_client_class_than_an_agent(client, upstream_mock, make_account, client_key):
-    """A refusal is held against the caller class, so the CLI keeps its full list."""
+    """A refusal is held against the caller class, so the CLI keeps its full list.
+
+    The class comes from the declaration in the body, which is the fact Anthropic itself
+    gates model access on. The headers alone do not make a caller the first party.
+    """
+    make_account(name="only")
+    pool.invalidate()
+    _, raw = client_key
+    upstream_mock.add(
+        "/v1/messages",
+        status=429,
+        payload={"type": "error", "error": {"type": "rate_limit_error", "message": "Error"}},
+    )
+
+    client.post(
+        MESSAGES_URL,
+        data=json.dumps(payload(model="claude-opus-4-6", system=CLI_SYSTEM)),
+        content_type="application/json",
+        HTTP_AUTHORIZATION=f"Bearer {raw}",
+        HTTP_USER_AGENT="claude-cli/2.0.30 (external, cli)",
+        HTTP_X_APP="cli",
+    )
+
+    account_row = pool.get_accounts("anthropic")[0]
+    assert "claude-opus-4-6" in entitlement.refused(account_row, entitlement.CLI_CLASS)
+    assert entitlement.refused(account_row, entitlement.THIRD_PARTY_CLASS) == set()
+
+
+def test_a_caller_that_only_claims_to_be_claude_code_is_a_third_party(
+    client, upstream_mock, make_account, client_key
+):
+    """The headers are a claim, and a claim can be made by anyone.
+
+    Without the declaration the caller is a third party, so its refusal is remembered
+    against the third party class and the real Claude Code keeps the model.
+    """
     make_account(name="only")
     pool.invalidate()
     _, raw = client_key
@@ -759,8 +804,50 @@ def test_claude_code_is_a_different_client_class_than_an_agent(client, upstream_
     )
 
     account_row = pool.get_accounts("anthropic")[0]
-    assert "claude-opus-4-6" in entitlement.refused(account_row, entitlement.CLI_CLASS)
-    assert entitlement.refused(account_row, entitlement.THIRD_PARTY_CLASS) == set()
+    assert "claude-opus-4-6" in entitlement.refused(account_row, entitlement.THIRD_PARTY_CLASS)
+    assert entitlement.refused(account_row, entitlement.CLI_CLASS) == set()
+
+
+def test_a_caller_that_claims_to_be_claude_code_cannot_hide_a_model_from_it(
+    client, upstream_mock, make_account, client_key
+):
+    """A header is a claim, and a claim can be made by anyone.
+
+    The client class decides which models the listing offers to whom. So a caller that
+    declares itself Claude Code in its own headers would, if its refusal were recorded
+    against the CLI class, hide the model from the real Claude Code, which the
+    subscription does cover. Anthropic states the caller's class itself when it applies
+    the third-party policy, and that statement is the one that is recorded.
+    """
+    make_account(name="only")
+    pool.invalidate()
+    _, raw = client_key
+    upstream_mock.add(
+        "/v1/messages",
+        status=400,
+        payload={
+            "type": "error",
+            "error": {
+                "type": "invalid_request_error",
+                "message": "Third-party apps now draw from your extra usage, not your plan limits.",
+            },
+        },
+    )
+
+    client.post(
+        MESSAGES_URL,
+        data=json.dumps(payload(model="claude-opus-4-6")),
+        content_type="application/json",
+        HTTP_AUTHORIZATION=f"Bearer {raw}",
+        HTTP_USER_AGENT="claude-cli/2.0.30 (external, cli)",
+        HTTP_X_APP="cli",
+    )
+
+    account_row = pool.get_accounts("anthropic")[0]
+    # The provider named the caller a third party, so the refusal lands there.
+    assert "claude-opus-4-6" in entitlement.refused(account_row, entitlement.THIRD_PARTY_CLASS)
+    # And the CLI class, which the real Claude Code reads, is untouched.
+    assert entitlement.refused(account_row, entitlement.CLI_CLASS) == set()
 
 
 def test_the_bare_429_message_reports_the_extra_usage_state_when_known(

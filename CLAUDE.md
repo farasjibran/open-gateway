@@ -197,13 +197,39 @@ fallback cooldown (`_retry_after_seconds(parked)`, no cooldown, no `retry-after`
 **A model every account refused is dropped from the listing, per client class, and admitted
 back on a 200.** The provider catalog is not a plan statement, so `entitlement` keeps a
 per-account set of ids that answered a bare 429 or the "Third-party apps now draw from your
-extra usage" 400, keyed by client class (`cli` for `claude-cli/...` or `x-app: cli`, otherwise
-`third_party`). `views.models._refused_by_every_owner()` drops an id only when *every* account
-that listed it refused it **for the caller's class**: Anthropic's third-party policy does not
-apply to its own client, so a Hermes refusal must not hide the model from Claude Code. Both
-halves matter: the list says what works, and a plan upgrade or an extra-usage top-up needs no
-operator action because a 200 clears the entry (`proxy._after_success` calls
-`entitlement.admit`).
+extra usage" 400, keyed by client class (`cli` or `third_party`). `views.models.
+_refused_by_every_owner()` drops an id only when *every* account that listed it refused it
+**for the caller's class**: Anthropic's third-party policy does not apply to its own client,
+so a Hermes refusal must not hide the model from Claude Code. Both halves matter: the list
+says what works, and a plan upgrade or an extra-usage top-up needs no operator action
+because a 200 clears the entry (`proxy._after_success` calls `entitlement.admit`).
+
+**The client class is decided by the body, not by a header the caller chose.** The class
+decides what the *other* callers see, so a caller that could pick it could hide a model
+from the real Claude Code with one spoofed request. Anthropic itself gates model access on
+the declaration in `system` (`"You are a Claude agent, built on Anthropic's Claude Agent
+SDK."`), so that is the signal the gateway reads: `entitlement.body_declares_cli(body)`.
+`claude-cli/...` and `x-app: cli` are still read as a hint, but a refusal is only recorded
+against the `cli` class when the body carries the declaration, or when the provider itself
+named the caller a third party (`entitlement.stated_client_class`, which outranks the
+client's claim). The listing is a GET with no body, so a caller claiming `cli` there must
+carry a client key (`views.models._calling_class`), because the list is what decides what a
+caller may see.
+
+**The management API's CSRF protection depends on how the caller authenticated.** The views
+are `csrf_exempt` so the `X-Admin-Token` caller (which has no cookie) is not turned away,
+but a session cookie rides along on every request, so a page on another site could make the
+operator's browser write to the gateway. `api_login_required` therefore applies Django's own
+CSRF check to the session path and not to the token path (`_reject_without_csrf_token`).
+Do not "simplify" that back to a blanket `csrf_exempt`: `test_api_csrf.py` guards both
+halves.
+
+**A refresh of the model listing needs a client key.** `?refresh=1` re-reads every provider
+catalog, one upstream request per account, and the listing itself is public. Without a key
+that endpoint was a way to make the gateway call upstream as fast as the caller could ask,
+with the operator's credentials and against the provider's rate limit. A plain listing
+stays public (`test_models_endpoint.py::test_a_refresh_needs_a_key_because_it_costs_an_
+upstream_call`).
 
 **The Codex endpoint only answers a stream, with at least 16 output tokens.** A probe for
 `chatgpt_oauth` sends `stream: true` and `max_output_tokens: 16`

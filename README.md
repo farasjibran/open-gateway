@@ -353,7 +353,10 @@ di pool memang boleh minta, bukan default dari settings, dan tiap entri membawa
 `display_name` / `created` / `created_at` asli dari provider plus `source` (`catalog`,
 `observed`, `default`). Gabungannya di-cache `GATEWAY_MODEL_INDEX_TTL_SECONDS` (300 detik);
 `?refresh=1` melewatinya. Endpoint ini publik seperti `/health` (menyebut model, bukan
-kredensial), tapi client key yang dikirim tetap divalidasi.
+kredensial), tapi client key yang dikirim tetap divalidasi. **Refresh butuh client key**:
+membaca ulang katalog berarti satu request upstream per akun, jadi tanpa key endpoint ini
+bisa dipakai membuat gateway memanggil upstream secepat pemanggil mau, dengan kredensial
+operator dan eats rate limit provider. Daftar biasa tetap publik.
 
 Katalog Codex bergantung pada generasi klien: `client_version` wajib, dan versi yang terlalu
 tua menyembunyikan model yang sekarang ada (dengan `0.0.0` id `gpt-6-luna` tidak muncul sama
@@ -375,14 +378,32 @@ timestamp karangan.
 **Model yang ditolak semua akun berhenti diiklankan, per kelas klien.** Katalog provider bukan
 pernyataan paket: token langganan Claude mendaftarkan `claude-opus-4-6` di `GET /v1/models`
 lalu menolaknya saat dipanggil. Jadi tiap penolakan dicatat per akun **dan per kelas klien**
-(`entitlement`, `GATEWAY_MODEL_REFUSAL_TTL_SECONDS` = 6 jam): `cli` (Claude Code sendiri,
-dikenali dari `claude-cli/...` atau `x-app: cli`) atau `third_party` (agen lain seperti Hermes).
+(`entitlement`, `GATEWAY_MODEL_REFUSAL_TTL_SECONDS` = 6 jam): `cli` (Claude Code sendiri)
+atau `third_party` (agen lain seperti Hermes). Kelas klien ditentukan dari **deklarasi di
+body**, bukan dari header: Anthropic sendiri membatasi akses model token langganan pada
+`system: [{"type": "text", "text": "You are a Claude agent, built on Anthropic's Claude Agent
+SDK."}]`, dan header tidak berpengaruh (setiap header yang ditambahkan satu per satu tetap
+dijawab 200).
+Header `claude-cli/...` atau `x-app: cli` tetap dibaca sebagai petunjuk, tapi **kelas yang
+ditulis ke catatan penolakan hanya boleh `cli` kalau body-nya memuat deklarasi itu** atau
+kalau provider sendiri yang menyebutanggil pihak ketiga. Kalau tidak, kelasnya `third_party`.
+
+Alasannya: kelas yang tercatat itu menentukan **apa yang dilihat pemanggil lain**, jadi
+kalau bisa dipilih sendiri lewat header, satu agen bisa menulis catatan penolakan terhadap
+kelas `cli` dan menyembunyikan model dari Claude Code sungguhan, yang paketnya memang
+menakup. Penolakan yang provider nyatakan sendiri ("Third-party apps now draw from your
+extra usage") menang atas klaim klien, karena itu provider bicara tentang pemanggil yang
+dia lihat.
+
 `GET /api/v1/models` membuang sebuah id hanya kalau **semua** akun yang mendaftarkannya sudah
 menolaknya **untuk kelas klien si pemanggil**. Itu penting karena penolakan "third-party apps"
 memang tidak berlaku untuk Claude Code: di mesin ini klien `third_party` melihat 12 model
-Claude sementara Claude Code tetap melihat 13. Satu akun terbatas tidak menyembunyikan model
-yang akun lain bisa layani, dan begitu model itu menjawab `200` lagi, catatan penolakannya
-langsung dihapus tanpa operator menyentuh apa pun.
+Claude sementara Claude Code tetap melihat 13. Daftar ini GET, jadi tidak ada body untuk
+dibaca deklarasinya: pemanggil yang mengklaim kelas `cli` lewat header hanya dapat kelas itu
+**jika membawa client key**, karena daftar ini yang menentukan apa yang boleh dilihat
+pemanggil, jadi klaimnya harus ditopang kredensial. Satu akun terbatas tidak menyembunyikan
+model yang akun lain bisa layani, dan begitu model itu menjawab `200` lagi, catatan
+penolakannya langsung dihapus tanpa operator menyentuh apa pun.
 
 **Daftar itu juga dipersempit ke pool yang bisa dipakai pemanggilnya.** Satu daftar berisi dua
 pool membuat klien OpenAI-compatible (Hermes, SDK OpenAI) memilih id Claude lalu ditolak saat
