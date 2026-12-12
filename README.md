@@ -506,7 +506,7 @@ Healthcheck image memanggil `/healthz`.
 - `--limit-max-requests` (default 10000): worker di-restart setelah ribuan request, supaya
   memori dari stream yang panjang tidak menumpuk terus.
 - `--backlog` 2048 dan keep-alive 75 detik: koneksi idle ditutup supaya tidak menahan
-  slot untuk上下游 yang sudah tidak aktif.
+  slot untuk koneksi ke upstream yang sudah tidak aktif.
 - Connection pool Postgres per worker (`DATABASE_POOL_MAX_SIZE`, default 8) dengan
   `CONN_HEALTH_CHECKS`, jadi koneksi yang ditutup server saat idle tidak jadi 500 acak.
 - Redis tanpa persistensi, `--maxmemory 128mb allkeys-lru`: isinya cache dan counter,
