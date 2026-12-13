@@ -7,14 +7,18 @@ forgets to bump them leaves a worker serving a stale pool.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Any
 
+from asgiref.sync import sync_to_async
 from django.db import transaction
 from django.utils import timezone
 
-from . import clientauth, cooldown, crypto, pool, tokens
+from . import chatgpt, clientauth, clock, cooldown, crypto, pool, ratelimit, tokens
 from .models import AuthType, GatewayApiKey, HealthStatus, KeyPurpose, Provider, UpstreamAccount
+
+logger = logging.getLogger(__name__)
 
 
 class AccountError(ValueError):
@@ -168,6 +172,124 @@ def _resolve_provider(provider: str | None, auth_type: str) -> str:
     return tokens.default_provider_for_auth_type(auth_type)
 
 
+def _describe_chatgpt(provider: str, auth_type: str, raw_token: str) -> dict[str, Any]:
+    """What a ChatGPT token says about its account, for the account row.
+
+    Only the ChatGPT pool has anything to describe: an Anthropic key carries no account
+    id, no email and no plan, so those columns stay empty for it.
+    """
+    if provider != Provider.OPENAI or auth_type != AuthType.CHATGPT_OAUTH:
+        return {}
+    described = chatgpt.describe_access_token(raw_token)
+    return {
+        "chatgpt_account_id": described.get("account_id", ""),
+        "chatgpt_email": described.get("email", ""),
+        "chatgpt_plan_type": described.get("plan_type", ""),
+        "token_expires_at": clock.to_datetime(described.get("expires_at")),
+    }
+
+
+def stored_refresh_token(account: UpstreamAccount) -> str:
+    """The stored refresh token, decrypted. Empty when the account has none."""
+    if not account.encrypted_refresh_token:
+        return ""
+    try:
+        return crypto.decrypt(account.encrypted_refresh_token)
+    except ValueError:
+        logger.warning(
+            "account %s: refresh token cannot be decrypted with the current key", account.id
+        )
+        return ""
+
+
+def store_refreshed_token(
+    account: UpstreamAccount,
+    access_token: str,
+    *,
+    refresh_token: str = "",
+    account_id: str = "",
+    email: str = "",
+    plan_type: str = "",
+    expires_at: float | None = None,
+) -> None:
+    """Write a refreshed access token back onto the account row.
+
+    The fingerprint changes with the token, and the fingerprint is what the pool, the
+    cooldown, the rate-limit snapshot and the audit rows are keyed by. So the old
+    fingerprint's state is dropped and the new one takes its place: a stale cooldown on a
+    fingerprint nobody uses any more would keep the account parked forever.
+    """
+    old_fingerprint = account.token_fingerprint
+    new_fingerprint = tokens.fingerprint(access_token)
+    described = chatgpt.describe_access_token(access_token)
+
+    account.encrypted_token = crypto.encrypt(access_token)
+    account.token_fingerprint = new_fingerprint
+    account.token_label = tokens.label(access_token)
+    account.token_expires_at = clock.to_datetime(expires_at)
+    if refresh_token:
+        account.encrypted_refresh_token = crypto.encrypt(refresh_token)
+    # The caller's values win, the new token's own claims are the fallback: a token that
+    # names a different workspace means the account moved.
+    account.chatgpt_account_id = account_id or described.get("account_id", "")
+    account.chatgpt_email = email or described.get("email", "")
+    account.chatgpt_plan_type = plan_type or described.get("plan_type", "")
+    account.health_status = HealthStatus.UNKNOWN
+    account.health_detail = ""
+    account.save(
+        update_fields=[
+            "encrypted_token",
+            "token_fingerprint",
+            "token_label",
+            "token_expires_at",
+            "encrypted_refresh_token",
+            "chatgpt_account_id",
+            "chatgpt_email",
+            "chatgpt_plan_type",
+            "health_status",
+            "health_detail",
+            "updated_at",
+        ]
+    )
+    if old_fingerprint and old_fingerprint != new_fingerprint:
+        cooldown.clear(old_fingerprint)
+        ratelimit.clear(old_fingerprint)
+    pool.invalidate(account.provider)
+
+
+async def refresh_account_token(account: UpstreamAccount) -> UpstreamAccount:
+    """Refresh one account's access token from its stored refresh token.
+
+    The database work is handed to the thread executor: the ORM is synchronous, and this
+    runs inside the request's event loop. The HTTP call to the issuer stays on the loop,
+    because it is a real async client.
+
+    Raises ``AccountError`` when the account cannot be refreshed, which is the signal
+    that the credential needs a fresh login rather than a retry.
+    """
+    refresh_token = await sync_to_async(stored_refresh_token)(account)
+    if not refresh_token:
+        raise AccountError(
+            "Akun ini tidak punya refresh_token, jadi token access-nya tidak bisa diperpanjang. "
+            "Login ulang di Codex lalu tempel ulang auth.json-nya."
+        )
+    try:
+        result = await chatgpt.refresh_access_token(refresh_token)
+    except chatgpt.ChatGPTAuthError as exc:
+        raise AccountError(str(exc)) from exc
+
+    await sync_to_async(store_refreshed_token)(
+        account,
+        result.access_token,
+        refresh_token=result.refresh_token or refresh_token,
+        account_id=result.account_id,
+        email=result.email,
+        plan_type=result.plan_type,
+        expires_at=result.expires_at,
+    )
+    return account
+
+
 def create_account(
     *,
     name: str,
@@ -179,9 +301,11 @@ def create_account(
     is_active: bool = True,
     notes: str = "",
     base_url: str = "",
+    refresh_token: str = "",
 ) -> UpstreamAccount:
     name = (name or "").strip()
     raw_token = (raw_token or "").strip()
+    refresh_token = (refresh_token or "").strip()
     if not name:
         raise AccountError("Nama akun wajib diisi.")
     if not raw_token:
@@ -205,6 +329,8 @@ def create_account(
         last = UpstreamAccount.objects.filter(provider=provider).order_by("-priority").first()
         priority = (last.priority + 10) if last else 100
 
+    described = _describe_chatgpt(provider, auth_type, raw_token)
+
     with transaction.atomic():
         account = UpstreamAccount.objects.create(
             provider=provider,
@@ -218,6 +344,8 @@ def create_account(
             is_active=is_active,
             notes=notes or "",
             base_url=(base_url or "").strip(),
+            encrypted_refresh_token=crypto.encrypt(refresh_token) if refresh_token else "",
+            **described,
         )
     pool.invalidate(provider)
     return account
@@ -226,6 +354,7 @@ def create_account(
 def update_account(account: UpstreamAccount, **fields: Any) -> UpstreamAccount:
     """Update editable fields; ``raw_token`` rotates the credential."""
     raw_token = (fields.pop("raw_token", "") or "").strip()
+    refresh_token = (fields.pop("refresh_token", "") or "").strip()
     changed: list[str] = []
 
     if raw_token:
@@ -244,7 +373,14 @@ def update_account(account: UpstreamAccount, **fields: Any) -> UpstreamAccount:
         account.health_status = HealthStatus.UNKNOWN
         account.health_detail = ""
         changed += ["encrypted_token", "token_fingerprint", "token_label", "health_status", "health_detail"]
+        for field, value in _describe_chatgpt(account.provider, detected, raw_token).items():
+            setattr(account, field, value)
+            changed.append(field)
         cooldown.clear(fingerprint)
+
+    if refresh_token:
+        account.encrypted_refresh_token = crypto.encrypt(refresh_token)
+        changed.append("encrypted_refresh_token")
 
     for field in ("name", "priority", "weight", "is_active", "notes", "base_url", "auth_type"):
         if field not in fields or fields[field] is None:

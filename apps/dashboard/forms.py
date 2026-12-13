@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, time, timedelta
 
 from django import forms
 from django.utils import timezone
 
+from apps.gateway import chatgpt
 from apps.gateway.models import AuthType, KeyPurpose, Provider, RoutingStrategy
 
 #: Credential kinds offered per pool. A ChatGPT subscription token in the Claude pool is
@@ -53,6 +55,10 @@ class AccountForm(StyledForm):
         super().__init__(*args, **kwargs)
         self.provider = provider if provider in Provider.values else Provider.ANTHROPIC
         self.fields["auth_type"].choices = auth_type_choices(self.provider)
+        if self.provider != Provider.OPENAI:
+            # A Codex login is a ChatGPT thing. Offering the field in the Claude pool would
+            # invite a paste that cannot work there.
+            self.fields.pop("codex_auth_json", None)
 
     def clean_auth_type(self) -> str:
         """Reject a credential type that does not exist in the active pool (forged POST)."""
@@ -61,6 +67,27 @@ class AccountForm(StyledForm):
         if auth_type and auth_type not in allowed:
             raise forms.ValidationError("Jenis kredensial ini tidak berlaku untuk pool yang dipilih.")
         return auth_type
+
+    def clean(self) -> dict:
+        """A pasted Codex login replaces the token field.
+
+        The login file carries the access token, the refresh token and the workspace id, so
+        asking for both would mean asking the operator for the same secret twice.
+        """
+        cleaned = super().clean()
+        document = (cleaned.get("codex_auth_json") or "").strip()
+        if not document:
+            if not (cleaned.get("raw_token") or "").strip():
+                self.add_error("raw_token", "Token akun wajib diisi.")
+            return cleaned
+        try:
+            login = chatgpt.parse_codex_auth(json.loads(document))
+        except (ValueError, TypeError) as exc:
+            self.add_error("codex_auth_json", f"File auth.json tidak bisa dibaca: {exc}")
+            return cleaned
+        cleaned["raw_token"] = login.access_token
+        cleaned["_chatgpt_login"] = login
+        return cleaned
 
     name = forms.CharField(
         max_length=150,
@@ -74,9 +101,20 @@ class AccountForm(StyledForm):
         help_text="Leave on detect unless the token is ambiguous.",
     )
     raw_token = forms.CharField(
+        required=False,
         widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "off"}),
         label="Token",
         help_text="Paste the whole value, including the sk- prefix.",
+    )
+    codex_auth_json = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 4, "spellcheck": "false"}),
+        label="Codex auth.json",
+        help_text=(
+            "For a ChatGPT subscription: paste the whole ~/.codex/auth.json file instead of "
+            "the token. It carries the refresh token, so the account keeps working after the "
+            "access token expires."
+        ),
     )
     priority = forms.IntegerField(
         required=False,
@@ -102,6 +140,13 @@ class AccountForm(StyledForm):
 class AccountEditForm(StyledForm):
     """Edit without touching the credential; rotation is a separate opt-in."""
 
+    def __init__(self, *args, provider: str = Provider.ANTHROPIC, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        if provider != Provider.OPENAI:
+            # Only a ChatGPT subscription has a refresh token. Offering the field in the
+            # Claude pool would invite a paste that cannot work there.
+            self.fields.pop("refresh_token", None)
+
     name = forms.CharField(max_length=150, label="Account name")
     priority = forms.IntegerField(min_value=0, label="Priority")
     weight = forms.IntegerField(min_value=1, max_value=20, label="Weight")
@@ -113,6 +158,15 @@ class AccountEditForm(StyledForm):
         widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "off"}),
         label="Rotate token",
         help_text="Only fill this in to replace the stored credential.",
+    )
+    refresh_token = forms.CharField(
+        required=False,
+        widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "off"}),
+        label="Refresh token",
+        help_text=(
+            "Only for a ChatGPT subscription: the token that mints a new access token when the "
+            "current one expires. It is stored encrypted."
+        ),
     )
 
 

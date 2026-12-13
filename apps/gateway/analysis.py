@@ -8,7 +8,8 @@ rolled over is reported as reset rather than carried forward.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, time as dtime, timedelta
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from typing import Any
 from uuid import UUID
 
@@ -16,7 +17,7 @@ from django.db.models import Count, Max, Q, QuerySet, Sum
 from django.db.models.functions import TruncDate, TruncHour
 from django.utils import timezone
 
-from . import clock, clientversion, cooldown, ratelimit, snapshots
+from . import clientversion, clock, cooldown, ratelimit, snapshots
 from .models import ProxyCall, TokenSnapshot, UpstreamAccount
 
 PERIOD_CHOICES = (1, 7, 14, 30, 90)
@@ -298,6 +299,13 @@ def account_rows(
                 "name": account.name,
                 "token_label": account.token_label,
                 "token_fingerprint": fingerprint,
+                # What the ChatGPT token says about the account it belongs to. Two
+                # subscriptions in one pool look identical without it.
+                "chatgpt_email": account.chatgpt_email,
+                "chatgpt_plan_type": account.chatgpt_plan_type,
+                "chatgpt_account_id": account.chatgpt_account_id,
+                "token_expires_at": account.token_expires_at,
+                "has_refresh_token": bool(account.encrypted_refresh_token),
                 "priority": account.priority,
                 "weight": account.weight,
                 "notes": account.notes,

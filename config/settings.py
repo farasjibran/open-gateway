@@ -288,6 +288,25 @@ GATEWAY_CLI_VERSION_ENABLED = env_bool("GATEWAY_CLI_VERSION_ENABLED", True)
 GATEWAY_MODEL_CATALOG_TTL_SECONDS = int(
     os.environ.get("GATEWAY_MODEL_CATALOG_TTL_SECONDS", str(6 * 60 * 60))
 )
+
+# ChatGPT subscription credentials (see apps/gateway/chatgpt.py).
+#: The issuer that mints a new access token from a refresh token.
+GATEWAY_CHATGPT_TOKEN_URL = os.environ.get(
+    "GATEWAY_CHATGPT_TOKEN_URL", "https://auth.openai.com/oauth/token"
+)
+GATEWAY_CHATGPT_TIMEOUT_SECONDS = float(
+    os.environ.get("GATEWAY_CHATGPT_TIMEOUT_SECONDS", "20")
+)
+#: Where the per-account Codex homes live. Each account needs its own home, because
+#: `codex login` revokes whatever is logged in under the home it uses: logging the second
+#: account in under ~/.codex kills the first one. Point this at a directory that holds
+#: one subdirectory per account, e.g. ~/.config/open-gateway/codex-homes.
+GATEWAY_CHATGPT_CODEX_HOMES = os.environ.get(
+    "GATEWAY_CHATGPT_CODEX_HOMES", "~/.config/open-gateway/codex-homes"
+)
+#: Whether the scheduled work may refresh ChatGPT access tokens. Off means the pool only
+#: refreshes when a request hits a 401.
+GATEWAY_CHATGPT_REFRESH_ENABLED = env_bool("GATEWAY_CHATGPT_REFRESH_ENABLED", True)
 #: How long the merged ``/api/v1/models`` answer is reused. Short, because the listing is
 #: read by clients at start up and a stale id costs a rejected request.
 GATEWAY_MODEL_INDEX_TTL_SECONDS = env_int("GATEWAY_MODEL_INDEX_TTL_SECONDS", 300)

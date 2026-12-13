@@ -26,6 +26,19 @@
             <p class="num mt-1 text-[12px]">{{ account.token_label }}</p>
             <p class="num text-[11px] text-muted">fingerprint {{ account.token_fingerprint }}</p>
             <p class="mt-1 text-[11px] text-muted">{{ account.get_auth_type_display }}</p>
+            {% if account.chatgpt_email %}
+              <p class="num mt-1 text-[12px] text-muted">
+                {{ account.chatgpt_email }}{% if account.chatgpt_plan_type %} · {{ account.chatgpt_plan_type }} plan{% endif %}
+              </p>
+              <p class="num text-[11px] text-muted">
+                workspace {{ account.chatgpt_account_id }}
+              </p>
+            {% endif %}
+            {% if account.token_expires_at %}
+              <p class="num text-[11px] text-muted">
+                access token valid until {{ account.token_expires_at|date:"d M Y H:i" }}
+              </p>
+            {% endif %}
             <p class="num mt-1 text-[11px] text-muted">
               upstream {{ account.base_url|default:"provider default" }}
             </p>
@@ -54,6 +67,12 @@
             {% csrf_token %}
             <button type="submit" class="btn">Probe now</button>
           </form>
+          {% if account.provider == "openai" and account.auth_type == "chatgpt_oauth" %}
+            <form method="post" action="{% url 'console-account-refresh-token' account.id %}" class="m-0">
+              {% csrf_token %}
+              <button type="submit" class="btn">Refresh token</button>
+            </form>
+          {% endif %}
           <form
             method="post"
             action="{% url 'console-account-clear-cooldown' account.id %}"

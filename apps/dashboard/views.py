@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from django.conf import settings
@@ -16,6 +17,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from apps.gateway import accounts as accounts_service
 from apps.gateway import analysis, cooldown, health, probe, routing, snapshots
 from apps.gateway.models import (
+    AuthType,
     GatewayApiKey,
     HealthStatus,
     KeyPurpose,
@@ -106,6 +108,7 @@ def account_list(request: HttpRequest) -> HttpResponse:
         form = AccountForm(request.POST, provider=provider)
         if form.is_valid():
             data = form.cleaned_data
+            login = data.get("_chatgpt_login")
             try:
                 accounts_service.create_account(
                     name=data["name"],
@@ -117,6 +120,7 @@ def account_list(request: HttpRequest) -> HttpResponse:
                     is_active=data.get("is_active", False),
                     notes=data.get("notes", ""),
                     base_url=data.get("base_url", ""),
+                    refresh_token=login.refresh_token if login else "",
                 )
             except accounts_service.AccountError as exc:
                 form.add_error(None, str(exc))
@@ -158,7 +162,7 @@ def account_detail(request: HttpRequest, account_id: str) -> HttpResponse:
     account = get_object_or_404(UpstreamAccount, pk=account_id)
 
     if request.method == "POST":
-        form = AccountEditForm(request.POST)
+        form = AccountEditForm(request.POST, provider=account.provider)
         if form.is_valid():
             data = form.cleaned_data
             try:
@@ -171,6 +175,7 @@ def account_detail(request: HttpRequest, account_id: str) -> HttpResponse:
                     notes=data.get("notes", ""),
                     base_url=data.get("base_url", ""),
                     raw_token=data.get("raw_token", ""),
+                    refresh_token=data.get("refresh_token", ""),
                 )
             except accounts_service.AccountError as exc:
                 form.add_error(None, str(exc))
@@ -179,6 +184,7 @@ def account_detail(request: HttpRequest, account_id: str) -> HttpResponse:
                 return HttpResponseRedirect(reverse("console-account-detail", args=[account.id]))
     else:
         form = AccountEditForm(
+            provider=account.provider,
             initial={
                 "name": account.name,
                 "priority": account.priority,
@@ -186,7 +192,7 @@ def account_detail(request: HttpRequest, account_id: str) -> HttpResponse:
                 "is_active": account.is_active,
                 "notes": account.notes,
                 "base_url": account.base_url,
-            }
+            },
         )
 
     period = analysis.resolve_period(30)
@@ -331,6 +337,36 @@ def account_health_check(request: HttpRequest, account_id: str) -> HttpResponse:
             {"row": _row_for(account), "notice": {"tone": tone, "text": text}},
         )
     {"ok": messages.success, "info": messages.info, "fail": messages.error}[tone](request, text)
+    return HttpResponseRedirect(reverse("console-account-detail", args=[account.id]))
+
+
+@login_required
+@require_POST
+def account_refresh_token(request: HttpRequest, account_id: str) -> HttpResponse:
+    """Renew one ChatGPT account's access token from its refresh token."""
+    account = get_object_or_404(UpstreamAccount, pk=account_id)
+    if account.provider != Provider.OPENAI or account.auth_type != AuthType.CHATGPT_OAUTH:
+        text = "Hanya akun ChatGPT yang punya refresh token."
+    elif not account.encrypted_refresh_token:
+        text = (
+            "Akun ini belum punya refresh token. Tempel auth.json dari Codex untuk menambahkannya."
+        )
+    else:
+        try:
+            asyncio.run(accounts_service.refresh_account_token(account))
+        except accounts_service.AccountError as exc:
+            text = f"Refresh gagal: {exc}"
+        else:
+            account.refresh_from_db()
+            text = f"Access token {account.name} diperpanjang."
+    tone = "ok" if text.startswith("Access token") else "fail"
+    if _is_htmx(request):
+        return render(
+            request,
+            "dashboard/partials/account_status.html",
+            {"row": _row_for(account), "notice": {"tone": tone, "text": text}},
+        )
+    {"ok": messages.success, "fail": messages.error}[tone](request, text)
     return HttpResponseRedirect(reverse("console-account-detail", args=[account.id]))
 
 

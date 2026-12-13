@@ -72,6 +72,7 @@ def accounts_collection(request: HttpRequest) -> JsonResponse:
             is_active=as_bool(body.get("is_active"), True),
             notes=body.get("notes", ""),
             base_url=body.get("base_url", ""),
+            refresh_token=body.get("refresh_token", ""),
         )
     except (ApiError, accounts.AccountError) as exc:
         return _error(str(exc))
@@ -115,6 +116,7 @@ def account_detail(request: HttpRequest, account_id: str) -> JsonResponse:
             base_url=body.get("base_url"),
             auth_type=body.get("auth_type"),
             raw_token=body.get("raw_token", ""),
+            refresh_token=body.get("refresh_token", ""),
         )
     except (ApiError, accounts.AccountError) as exc:
         return _error(str(exc))

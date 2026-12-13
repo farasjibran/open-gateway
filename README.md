@@ -96,6 +96,9 @@ Buka `http://127.0.0.1:8000/`, login, lalu:
    ditentukan oleh tab yang aktif, jenis kredensial yang ditawarkan ikut provider, dan
    panel "How to get a token" memuat langkah per jenis kredensial (`claude setup-token`,
    API key console, `codex login`).
+   Untuk langganan ChatGPT, tempel **seluruh file `auth.json`** dari Codex (bukan cuma
+   `access_token`): file itu membawa `refresh_token` juga, sehingga akun tetap hidup
+   setelah access token kedaluwarsa. Lihat {:#chatgpt-multi-account}.
 2. **Client keys** - buat key untuk klien. Nilai mentah hanya ditampilkan sekali. Form-nya
    menanyakan untuk apa key itu dipakai, karena dua permukaannya berbeda {#client-key-purpose}:
    - **Claude Code (installer)**: panel menampilkan perintah `install.sh` / `install.ps1`.
@@ -292,6 +295,7 @@ service `cron` di docker-compose:
 uv run python manage.py snapshot_tokens    # tiap 5 menit
 uv run python manage.py probe_tokens       # tiap 15 menit (hanya yang kosong/kedaluwarsa)
 uv run python manage.py check_health       # tiap 10 menit (verifikasi kredensial sungguhan)
+uv run python manage.py refresh_chatgpt_tokens  # tiap 30 menit (perpanjang token ChatGPT)
 uv run python manage.py purge_snapshots    # harian 01:30
 uv run python manage.py seed_accounts      # sekali, impor LLM_PROXY_ANTHROPIC_KEYS
 ```
@@ -438,6 +442,48 @@ dialect OpenAI:
 Pelipatan itu memakai event `response.completed`, yang sudah membawa objek respons utuh, jadi
 tidak ada akumulasi delta manual. Untuk `/chat/completions` hasilnya lalu diterjemahkan ke
 bentuk `chat.completion` seperti biasa.
+
+## Beberapa akun ChatGPT {#chatgpt-multi-account}
+
+Dua hal berbeda bisa membuat akun ChatGPT berhenti jalan, dan keduanya berakar di luar
+gateway.
+
+**Login kedua mematikan akun pertama.** `codex login` mencabut grant yang sedang aktif
+sebelum membuka browser (`codex-rs/cli/src/login.rs` memanggil `logout_with_revoke`, yang
+menggirim `refresh_token` ke `https://auth.openai.com/oauth/revoke`). Jadi login akun kedua
+di `~/.codex` yang sama akan membuat akun pertama menjawab `401`. Solusinya: satu
+`CODEX_HOME` per akun.
+
+```bash
+# akun kedua: home sendiri, jadi tidak mencabut akun pertama
+mkdir -p ~/.config/open-gateway/codex-homes/acc2
+CODEX_HOME=~/.config/open-gateway/codex-homes/acc2 codex login
+
+# file yang dipaste ke halaman Accounts
+cat ~/.config/open-gateway/codex-homes/acc2/auth.json
+```
+
+**Access token hanya hidup 10 hari.** Claims `iat` dan `exp` pada token langganan
+berjarak 10 hari. Kalau yang dipaste cuma `access_token`, akun itu mati sendiri setelah 10
+hari. Karena itu halaman Accounts menerima **seluruh file `auth.json`**, yang juga
+membawa `refresh_token`. Gateway menyimpannya terenkripsi (sama seperti access token) dan
+memperbaruinya sendiri lewat `POST https://auth.openai.com/oauth/token`
+(`grant_type=refresh_token`, `client_id=app_EMoamEEZ73f0CkXaXp7hrann`, body JSON).
+
+Perpanjangan berjalan di tiga tempat:
+
+| Kapan | Yang terjadi |
+|---|---|
+| `manage.py refresh_chatgpt_tokens` (tiap 30 menit) | access token yang akan kedaluwarsa diperpanjang sebelum kedaluwarsa |
+| Request yang mendapat `401` | satu kali refresh lalu retry, sebelum akun itu diparkir |
+| Tombol "Refresh token" di halaman akun | refresh manual untuk satu akun |
+
+Kalau refresh ditolak issuer (`refresh_token_invalidated`), grant-nya memang habis: login
+lagi di Codex lalu tempel ulang `auth.json`. Akun seperti itu diparkir seperti biasa, karena
+retry tidak akan menolong.
+
+Yang tidak bisa diperbaiki gateway: `codex logout` juga mencabut `refresh_token`, jadi akun
+yang di-logout dari Codex harus di-login ulang.
 
 ## Json management API
 

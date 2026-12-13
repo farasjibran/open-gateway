@@ -148,6 +148,15 @@ def account_payload(account: UpstreamAccount) -> dict[str, Any]:
         "auth_type": account.auth_type,
         "token_fingerprint": account.token_fingerprint,
         "token_label": account.token_label,
+        # What the ChatGPT token says about the account. No secret material: the
+        # access token, the refresh token and the id token never leave the process.
+        "chatgpt_email": account.chatgpt_email,
+        "chatgpt_plan_type": account.chatgpt_plan_type,
+        "chatgpt_account_id": account.chatgpt_account_id,
+        "token_expires_at": (
+            account.token_expires_at.isoformat() if account.token_expires_at else None
+        ),
+        "has_refresh_token": bool(account.encrypted_refresh_token),
         "priority": account.priority,
         "weight": account.weight,
         "is_active": account.is_active,

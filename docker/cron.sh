@@ -6,6 +6,7 @@
 #   * probe_tokens     every third tick  -> 15 minutes
 #   * check_health     every second tick -> 10 minutes
 #   * refresh_cli_versions every twelfth tick -> 1 hour
+#   * refresh_chatgpt_tokens every sixth tick -> 30 minutes
 #   * purge_snapshots  once a day at 01:30
 set -e
 
@@ -36,6 +37,12 @@ while true; do
   # stale version hides the models the plan does include.
   if [ $((tick % 12)) -eq 0 ]; then
     python manage.py refresh_cli_versions || echo "refresh_cli_versions failed"
+  fi
+
+  # A ChatGPT access token lives ten days. Renewing it before it expires keeps the account
+  # alive without the operator pasting a fresh login.
+  if [ $((tick % 6)) -eq 0 ]; then
+    python manage.py refresh_chatgpt_tokens || echo "refresh_chatgpt_tokens failed"
   fi
 
   if [ "$(date +%H:%M)" = "01:30" ]; then

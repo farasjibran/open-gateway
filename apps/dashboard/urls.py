@@ -27,6 +27,11 @@ urlpatterns = [
     ),
     path("accounts/health/", views.accounts_health_check, name="console-accounts-health"),
     path(
+        "accounts/<uuid:account_id>/refresh-token/",
+        views.account_refresh_token,
+        name="console-account-refresh-token",
+    ),
+    path(
         "accounts/<uuid:account_id>/clear-cooldown/",
         views.account_clear_cooldown,
         name="console-account-clear-cooldown",

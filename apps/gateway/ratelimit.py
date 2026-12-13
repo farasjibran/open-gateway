@@ -277,6 +277,17 @@ def load(fingerprint: str) -> dict[str, Any] | None:
     return snapshot if isinstance(snapshot, dict) else None
 
 
+def clear(fingerprint: str) -> None:
+    """Drop the live snapshot of one fingerprint.
+
+    Used when a credential is replaced: the quota of the old token says nothing about
+    the new one, and a stale meter on the console reads as a wrong number.
+    """
+    if not fingerprint:
+        return
+    cache.safe_delete(snapshot_key(fingerprint))
+
+
 def window_is_open(window: Mapping[str, Any] | None, now: float) -> bool:
     """A window whose reset time has passed has rolled over: it no longer binds."""
     if not window:

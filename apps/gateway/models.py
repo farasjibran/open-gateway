@@ -100,6 +100,17 @@ class UpstreamAccount(models.Model):
     encrypted_token = models.TextField()
     token_fingerprint = models.CharField(max_length=16, unique=True)
     token_label = models.CharField(max_length=32)
+    #: The ChatGPT refresh token, encrypted like the access token. A subscription access
+    #: token lives ten days; the refresh token is what keeps the account alive past that.
+    #: It is empty for every other credential kind, because only ChatGPT OAuth has one.
+    encrypted_refresh_token = models.TextField(blank=True, default="")
+    #: What the ChatGPT token says about the account. Kept next to the token so the
+    #: console can tell two accounts in the same pool apart without a live call.
+    chatgpt_account_id = models.CharField(max_length=64, blank=True, default="")
+    chatgpt_email = models.CharField(max_length=254, blank=True, default="")
+    chatgpt_plan_type = models.CharField(max_length=32, blank=True, default="")
+    #: When the stored access token expires. The refresh runs before this, not after.
+    token_expires_at = models.DateTimeField(null=True, blank=True)
     priority = models.IntegerField(default=100, db_index=True)
     weight = models.IntegerField(default=1, validators=[MinValueValidator(1)])
     is_active = models.BooleanField(default=True, db_index=True)

@@ -25,14 +25,16 @@ from . import (
     cooldown,
     entitlement,
     health,
+    pool,
     ratelimit,
     routing,
     session,
     snapshots,
     upstream,
 )
+from .accounts import AccountError, refresh_account_token
 from .clientauth import ClientIdentity
-from .models import AuthType, HealthStatus, RoutingStrategy
+from .models import AuthType, HealthStatus, Provider, RoutingStrategy, UpstreamAccount
 from .pool import PoolAccount
 from .streaming import UsageParser, usage_from_json
 
@@ -311,6 +313,36 @@ async def _relay_json(
             logger.warning("upstream request failed: %s", exc)
             return context.dialect.error(502, "Gateway tidak bisa menghubungi upstream.")
 
+        # A ChatGPT access token that expired is not a dead account: the refresh token
+        # still works. Refresh and retry once before the failover logic sees the 401.
+        if response.status_code == 401:
+            fresh = await _refresh_chatgpt(account)
+            if fresh is not None:
+                account = fresh
+                context.account = fresh
+                payload = context.dialect.adapt_request(
+                    context.body, account, context.endpoint
+                )
+                headers = context.dialect.request_headers(
+                    account,
+                    request.headers,
+                    stream=context.dialect.requires_stream(account, context.endpoint),
+                )
+                try:
+                    response = await upstream.client().post(
+                        context.dialect.url(account, context.endpoint),
+                        headers=headers,
+                        content=json.dumps(payload).encode("utf-8"),
+                    )
+                except httpx.HTTPError as exc:
+                    context.status_code = 502
+                    context.error = f"upstream error: {exc.__class__.__name__}"
+                    await _emit(context, input_tokens=None, output_tokens=None)
+                    logger.warning("upstream request failed: %s", exc)
+                    return context.dialect.error(
+                        502, "Gateway tidak bisa menghubungi upstream."
+                    )
+
         fingerprint = account.token_fingerprint
         snapshot = ratelimit.record(context.dialect.provider, fingerprint, response.headers)
         body = response.content
@@ -424,6 +456,38 @@ async def _relay_stream(
             await _emit(context, input_tokens=None, output_tokens=None)
             logger.warning("upstream stream failed: %s", exc)
             return context.dialect.error(502, "Gateway tidak bisa menghubungi upstream.")
+
+        # A ChatGPT access token that expired is not a dead account: the refresh token
+        # still works. Refresh and open the stream again before the failover logic sees
+        # the 401. Nothing has reached the client yet, so the retry is safe.
+        if response.status_code == 401:
+            await stream_context.__aexit__(None, None, None)
+            fresh = await _refresh_chatgpt(account)
+            if fresh is not None:
+                account = fresh
+                context.account = fresh
+                payload = context.dialect.adapt_request(
+                    context.body, account, context.endpoint
+                )
+                headers = context.dialect.request_headers(
+                    account, request.headers, stream=True
+                )
+                stream_context = upstream.client().stream(
+                    "POST",
+                    context.dialect.url(account, context.endpoint),
+                    headers=headers,
+                    content=json.dumps(payload).encode("utf-8"),
+                )
+                try:
+                    response = await stream_context.__aenter__()
+                except httpx.HTTPError as exc:
+                    context.status_code = 502
+                    context.error = f"upstream error: {exc.__class__.__name__}"
+                    await _emit(context, input_tokens=None, output_tokens=None)
+                    logger.warning("upstream stream failed: %s", exc)
+                    return context.dialect.error(
+                        502, "Gateway tidak bisa menghubungi upstream."
+                    )
 
         fingerprint = account.token_fingerprint
         snapshot = ratelimit.record(context.dialect.provider, fingerprint, response.headers)
@@ -603,6 +667,39 @@ def _pool_exhausted_message(
     return (
         f"Semua {account_count} akun {name} gateway sedang limit atau bermasalah.{detail}{when}"
     )
+
+
+async def _refresh_chatgpt(account: PoolAccount) -> PoolAccount | None:
+    """Refresh one ChatGPT account's access token. Returns the new account, or ``None``.
+
+    A 401 on a ChatGPT account is not proof that the credential is dead: the access token
+    lives ten days and the refresh token mints a new one. So the 401 is answered with a
+    refresh and a retry, and the account is only parked when the refresh itself fails.
+
+    The refreshed account replaces the old one: the token changed, so the fingerprint
+    changed, and the pool, the cooldown and the audit rows are all keyed by it.
+    """
+    if account.provider != Provider.OPENAI or account.auth_type != AuthType.CHATGPT_OAUTH:
+        return None
+
+    row = await sync_to_async(_account_row)(account.id)
+    if row is None:
+        return None
+    try:
+        await refresh_account_token(row)
+    except AccountError as exc:
+        logger.info("account %s could not refresh its token: %s", account.name, exc)
+        return None
+    fresh = await sync_to_async(pool.get_account)(account.id, force=True)
+    if fresh is None:
+        return None
+    logger.info("account %s refreshed its ChatGPT access token", account.name)
+    return fresh
+
+
+def _account_row(account_id: str):
+    """The database row for a pool account. ``None`` when it was deleted meanwhile."""
+    return UpstreamAccount.objects.filter(pk=account_id).first()
 
 
 async def _park_or_blame(

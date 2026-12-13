@@ -50,6 +50,14 @@
                   >                  <p class="num text-[11px] text-muted">
                     {{ row.token_label }} · fp {{ row.token_fingerprint }}
                   </p>
+                  {% if row.chatgpt_email %}
+                    <p class="num mt-1 text-[11px] text-muted">
+                      {{ row.chatgpt_email }}{% if row.chatgpt_plan_type %} · {{ row.chatgpt_plan_type }} plan{% endif %}
+                    </p>
+                  {% endif %}
+                  {% if row.has_refresh_token %}
+                    <p class="num mt-1 text-[11px] text-muted">refresh token tersimpan</p>
+                  {% endif %}
                   <p class="num mt-1 text-[11px] text-muted">
                     priority {{ row.priority }} · weight {{ row.weight }} · {{ row.calls|compact }} call{{ row.calls|pluralize }}
                     · {{ row.error_rate|percent }} errors
@@ -166,10 +174,23 @@
               <dt class="font-medium text-ink">ChatGPT subscription (Codex)</dt>
               <dd>
                 Run <code class="num">codex login</code> on a machine with the subscription, then
-                read <code class="num">access_token</code> from
-                <code class="num">~/.codex/auth.json</code>. A subscription token only speaks the
-                Responses API; the gateway translates <span class="num">/chat/completions</span> for
-                you.
+                paste the whole <code class="num">auth.json</code> from
+                <code class="num">~/.codex</code> into the field below. A subscription token only
+                speaks the Responses API; the gateway translates
+                <span class="num">/chat/completions</span> for you.
+              </dd>
+            </div>
+            <div>
+              <dt class="font-medium text-ink">More than one subscription</dt>
+              <dd>
+                Give each account its own <code class="num">CODEX_HOME</code>. The Codex CLI
+                revokes whatever is signed in under the home it uses, so a second
+                <code class="num">codex login</code> in the same home kills the first account
+                with a <span class="num">401</span>:
+                <pre class="num mt-1 overflow-x-auto rounded border border-line bg-muted/10 p-2">mkdir -p ~/.config/open-gateway/codex-homes/acc2
+CODEX_HOME=~/.config/open-gateway/codex-homes/acc2 codex login
+cat ~/.config/open-gateway/codex-homes/acc2/auth.json</pre>
+                Then paste that file here. One home per account, so no account revokes another.
               </dd>
             </div>
             <div>

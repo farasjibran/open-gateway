@@ -31,6 +31,7 @@ uv run python manage.py snapshot_tokens           # every 5 min
 uv run python manage.py probe_tokens              # every 15 min, quota windows
 uv run python manage.py check_health              # every 10 min, real health
 uv run python manage.py refresh_cli_versions      # hourly, newest CLI releases
+uv run python manage.py refresh_chatgpt_tokens    # every 30 min, renew ChatGPT access tokens
 uv run python manage.py purge_snapshots           # daily
 uv run python manage.py seed_accounts             # import LLM_PROXY_ANTHROPIC_KEYS
 ```
@@ -58,6 +59,7 @@ a dev worker serving a template cached at start up reads as "the edit did nothin
 | `apps/gateway/probe.py` | Quota probe: the same minimal request, read for its limit headers. |
 | `apps/gateway/clientauth.py` | Gateway key auth with a tombstone-based revoke. |
 | `apps/gateway/translate.py` | Chat Completions <-> Responses API, including the SSE filter. |
+| `apps/gateway/chatgpt.py` | ChatGPT subscription credentials: read a Codex login, renew the access token, describe the account. |
 | `apps/gateway/analysis.py` | All audit/analysis aggregates. No estimates, only stored rows. |
 | `apps/dashboard/` | Console views, forms, charts (server-rendered SVG), templates. |
 | `apps/gateway/api/` | JSON management API under `/admin/api/`. |
@@ -75,9 +77,35 @@ nest.** `asgiref` refuses a nested submit onto `CurrentThreadExecutor`. Services
 both query the DB and run a coroutine (`probe.probe_pool`, `health.check_pool`) select
 their rows on the calling thread and then start the loop themselves.
 
+**A ChatGPT subscription needs its own `CODEX_HOME`, and its refresh token.** Two facts
+about the Codex login shape the whole ChatGPT pool. First, `codex login` revokes whatever
+is signed in under the home it uses (`codex-rs/cli/src/login.rs` calls
+`logout_with_revoke`, which posts the refresh token to
+`https://auth.openai.com/oauth/revoke`), so logging a second account in under `~/.codex`
+kills the first one with a 401. Each account therefore needs its own `CODEX_HOME`. Second,
+a subscription access token lives ten days (`iat`/`exp` ten days apart), so a pasted
+token dies on its own: the console accepts the whole `auth.json` so the `refresh_token`
+comes with it, and `apps.gateway.chatgpt` renews the access token through
+`POST https://auth.openai.com/oauth/token` (`grant_type=refresh_token`,
+`client_id=app_EMoamEEZ73f0CkXaXp7hrann`, JSON body, matching
+`codex-rs/login/src/oauth/client.rs`). The issuer rotates the refresh token on every
+refresh, so the new one replaces the old one; the old one still works, so a failed write
+is not fatal.
+
+**A 401 on a ChatGPT account is not a dead credential.** The relay refreshes the token and
+retries once before the failover logic sees the 401 (`proxy._refresh_chatgpt`), and only
+parks the account when the refresh itself is refused. A refused refresh means the grant is
+gone for good (`refresh_token_invalidated`, `refresh_token_reused`), and that needs a fresh
+login, not a retry. The refreshed token has a new fingerprint, so the old fingerprint's
+cooldown and rate-limit snapshot are dropped: the pool, the cooldown and the audit rows are
+all keyed by the fingerprint, and a stale cooldown on a fingerprint nobody uses any more
+would keep the account parked forever.
+
 **Plaintext upstream tokens never leave process memory.** Redis holds a version counter,
 cooldowns and rate-limit snapshots; the audit table holds `token_fingerprint` and
-`token_label`. Never log, cache or render a raw token.
+`token_label`. Never log, cache or render a raw token. The ChatGPT refresh token is as
+sensitive as the access token: it is stored encrypted and never leaves the process except
+in the request to the issuer.
 
 **Every CRUD path ends with `pool.invalidate()`.** The proxy reads the pool from a
 process cache keyed by a shared version counter. Mutating an account without bumping the
